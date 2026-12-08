@@ -347,6 +347,8 @@ fn tls_config(target: &Target) -> Result<ClientConfig> {
             ));
         }
     }
+    // Deprecated in rustls 0.23.48 (no post-quantum key exchange); see #29.
+    #[allow(deprecated)]
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     Ok(ClientConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()
