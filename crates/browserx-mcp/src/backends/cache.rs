@@ -414,6 +414,7 @@ impl Cache {
         if url.scheme() == "rediss" {
             // The process has more than one TLS crypto provider compiled in, so none is the
             // default. Another component may have chosen one already; that is fine.
+            #[allow(deprecated)]
             let _ = rustls::crypto::ring::default_provider().install_default();
         }
         let password = password(section)?;

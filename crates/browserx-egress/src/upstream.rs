@@ -509,12 +509,14 @@ fn tls_connector(extra_root_pem: Option<&str>) -> Result<TlsConnector> {
             ));
         }
     }
-    let config = rustls::ClientConfig::builder_with_provider(Arc::new(
-        rustls::crypto::ring::default_provider(),
-    ))
-    .with_safe_default_protocol_versions()
-    .map_err(|e| Error::Egress(format!("TLS configuration failed: {e}")))?
-    .with_root_certificates(roots)
-    .with_no_client_auth();
+    // The ring provider is deprecated since rustls 0.23.48 only because it has no post-quantum
+    // key exchange; it still works, and the aws-lc-rs backend would add a C toolchain.
+    #[allow(deprecated)]
+    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let config = rustls::ClientConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .map_err(|e| Error::Egress(format!("TLS configuration failed: {e}")))?
+        .with_root_certificates(roots)
+        .with_no_client_auth();
     Ok(TlsConnector::from(Arc::new(config)))
 }

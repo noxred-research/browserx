@@ -511,6 +511,7 @@ async fn upstream_proxy_on_an_allowed_private_address_still_works() {
 fn tls_material() -> (String, std::sync::Arc<rustls::ServerConfig>) {
     let key = rcgen::generate_simple_self_signed(vec!["127.0.0.2".to_owned()]).unwrap();
     let pem = key.cert.pem();
+    #[allow(deprecated)]
     let provider = std::sync::Arc::new(rustls::crypto::ring::default_provider());
     let cfg = rustls::ServerConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()

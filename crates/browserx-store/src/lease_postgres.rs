@@ -347,6 +347,7 @@ fn tls_config(target: &Target) -> Result<ClientConfig> {
             ));
         }
     }
+    #[allow(deprecated)]
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     Ok(ClientConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()
