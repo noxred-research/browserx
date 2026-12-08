@@ -60,6 +60,7 @@ fn install_crypto_provider() {
     static ONCE: Once = Once::new();
     ONCE.call_once(|| {
         // Err means another component installed a provider first, which is just as good.
+        // Deprecated in rustls 0.23.48 (no post-quantum key exchange); see #29.
         #[allow(deprecated)]
         let _ = rustls::crypto::ring::default_provider().install_default();
     });

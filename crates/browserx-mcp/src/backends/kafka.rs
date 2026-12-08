@@ -235,7 +235,7 @@ pub(crate) fn tls_config(ca_file: Option<&Path>) -> Result<Arc<rustls::ClientCon
             )));
         }
     }
-    // Deprecated in rustls 0.23.48 for lack of post-quantum key exchange; see browserx-egress.
+    // Deprecated in rustls 0.23.48 (no post-quantum key exchange); see #29.
     #[allow(deprecated)]
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let config = rustls::ClientConfig::builder_with_provider(provider)

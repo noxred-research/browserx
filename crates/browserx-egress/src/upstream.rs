@@ -509,8 +509,8 @@ fn tls_connector(extra_root_pem: Option<&str>) -> Result<TlsConnector> {
             ));
         }
     }
-    // The ring provider is deprecated since rustls 0.23.48 only because it has no post-quantum
-    // key exchange; it still works, and the aws-lc-rs backend would add a C toolchain.
+    // The ring provider is deprecated since rustls 0.23.48 because it has no post-quantum key
+    // exchange; it still works. The replacement is tracked in #29.
     #[allow(deprecated)]
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let config = rustls::ClientConfig::builder_with_provider(provider)
