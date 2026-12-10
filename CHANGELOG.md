@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Changed
+
+- **`/readyz` reasons are fixed strings.** `problems` no longer echoes the lease-registry error, the default launch profile name or the browser executable path; the response keeps its shape and `200`/`503` status, and the detail moves to `readiness:` warnings in the worker log. `ReadyProbe` now returns `Result<(), &'static str>`.
+
 ## [0.1.1] - 2026-12-08
 
 Source only, as 0.1.0: no binaries or images are published.

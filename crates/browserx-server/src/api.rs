@@ -27,7 +27,10 @@ pub const TOKEN_HEADER: &str = "x-browserx-token";
 const MAX_BODY_BYTES: usize = 256 * 1024;
 
 /// Check run by `/readyz` beyond the built-in ones; returns why not ready.
-pub type ReadyProbe = Arc<dyn Fn() -> Result<(), String> + Send + Sync>;
+///
+/// The reason is served to anyone who can reach the operations listener, so it is a fixed
+/// string: it must not carry paths, addresses, credentials or error text from the check.
+pub type ReadyProbe = Arc<dyn Fn() -> Result<(), &'static str> + Send + Sync>;
 
 pub(crate) struct AppInner {
     pub pool: Pool,
