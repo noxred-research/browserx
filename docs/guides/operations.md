@@ -17,7 +17,7 @@ Running a BrowserX worker: what to watch, how to back it up, how to rotate keys,
 | `GET /healthz` | Liveness probe: restart the worker if it fails | The process is alive and serving (`200`, body `ok`) |
 | `GET /readyz` | Readiness probe: send traffic only when it passes | The lease store is reachable, the default launch profile exists and its executable can be found, and the worker is not draining |
 
-`/readyz` answers `200 {"ready": true}` or `503 {"ready": false, "problems": [...]}` with human-readable reasons. It turns to failure at the start of a graceful shutdown, so a load balancer stops sending new sessions while existing ones drain.
+`/readyz` answers `200 {"ready": true}` or `503 {"ready": false, "problems": [...]}`. The reasons are fixed strings (`draining`, `lease store unreachable`, `default launch profile is not available`, `browser executable not found`, `no Chromium found ...`): they never carry backend error text, addresses, paths or configured names, because probe responses often end up in load-balancer and monitoring logs. The detail is in the worker log (`readiness:` warnings). It turns to failure at the start of a graceful shutdown, so a load balancer stops sending new sessions while existing ones drain.
 
 ## Metrics
 

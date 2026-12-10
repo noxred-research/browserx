@@ -153,13 +153,13 @@ pub async fn build(cfg: &Config) -> Result<(Pool, AppState)> {
         .and_then(|p| p.executable.clone());
     let ready: ReadyProbe = Arc::new(move || match &executable {
         Some(path) if !path.is_file() => {
-            Err(format!("browser executable {} not found", path.display()))
+            tracing::warn!(path = %path.display(), "readiness: browser executable not found");
+            Err("browser executable not found")
         }
         Some(_) => Ok(()),
-        None if discover_chromium().is_none() => Err(
-            "no Chromium found (set BROWSERX_CHROMIUM_PATH or the launch profile executable)"
-                .into(),
-        ),
+        None if discover_chromium().is_none() => {
+            Err("no Chromium found (set BROWSERX_CHROMIUM_PATH or the launch profile executable)")
+        }
         None => Ok(()),
     });
     let state = AppState::new(

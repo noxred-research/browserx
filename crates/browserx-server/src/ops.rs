@@ -17,21 +17,26 @@ async fn healthz() -> &'static str {
 }
 
 async fn readyz(State(app): State<AppState>) -> Response {
-    let mut problems: Vec<String> = Vec::new();
+    // Reasons are fixed strings. The listener may face monitoring systems or load balancers
+    // that log response bodies, so backend errors and configured names stay in the worker log.
+    let mut problems: Vec<&'static str> = Vec::new();
     if app.pool().is_draining() {
-        problems.push("draining".into());
+        problems.push("draining");
     }
     if let Err(e) = app.pool().ping_store().await {
-        problems.push(format!("lease store unreachable: {e}"));
+        tracing::warn!(error = %e, "readiness: lease store unreachable");
+        problems.push("lease store unreachable");
     }
     let profiles = app.pool().launch_profiles();
     if !profiles.contains(&app.inner.default_launch_profile) {
-        problems.push(format!(
-            "default launch profile `{}` is not available",
-            app.inner.default_launch_profile
-        ));
+        tracing::warn!(
+            profile = %app.inner.default_launch_profile,
+            "readiness: default launch profile is not available"
+        );
+        problems.push("default launch profile is not available");
     }
     if let Err(why) = (app.inner.ready)() {
+        tracing::warn!(reason = why, "readiness: launch check failed");
         problems.push(why);
     }
     if problems.is_empty() {
