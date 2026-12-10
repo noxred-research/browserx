@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+
+- **`serde`, `serde_core` and `serde_derive` 1.0.229 to 1.0.230.** 1.0.229 was yanked, so `cargo deny check advisories` failed on the lock file; `Cargo.lock` now holds a published release. No source change.
+
 ## [0.1.1] - 2026-12-08
 
 Source only, as 0.1.0: no binaries or images are published.
