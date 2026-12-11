@@ -496,7 +496,7 @@ dependencies = [
 
 [[package]]
 name = "browserx"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "anyhow",
  "browserx-core",
@@ -518,7 +518,7 @@ dependencies = [
 
 [[package]]
 name = "browserx-cdp"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "browserx-core",
  "futures-util",
@@ -533,7 +533,7 @@ dependencies = [
 
 [[package]]
 name = "browserx-core"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "async-trait",
  "hex",
@@ -549,7 +549,7 @@ dependencies = [
 
 [[package]]
 name = "browserx-egress"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "base64 0.23.1",
  "browserx-core",
@@ -569,7 +569,7 @@ dependencies = [
 
 [[package]]
 name = "browserx-mcp"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "aes-gcm",
  "axum",
@@ -607,7 +607,7 @@ dependencies = [
 
 [[package]]
 name = "browserx-pool"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -629,7 +629,7 @@ dependencies = [
 
 [[package]]
 name = "browserx-runtime"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "async-trait",
  "browserx-cdp",
@@ -645,7 +645,7 @@ dependencies = [
 
 [[package]]
 name = "browserx-server"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "async-trait",
  "axum",
@@ -679,7 +679,7 @@ dependencies = [
 
 [[package]]
 name = "browserx-store"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "aes-gcm",
  "async-trait",
