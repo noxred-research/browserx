@@ -6,13 +6,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.1.2] - 2026-12-11
+
+Source only, as 0.1.1: no binaries or images are published.
+
 ### Fixed
 
 - **`serde`, `serde_core` and `serde_derive` 1.0.229 to 1.0.230.** 1.0.229 was yanked, so `cargo deny check advisories` failed on the lock file; `Cargo.lock` now holds a published release. No source change.
 
 ### Changed
 
-- **`/readyz` reasons are fixed strings.** `problems` no longer echoes the lease-registry error, the default launch profile name or the browser executable path; the response keeps its shape and `200`/`503` status, and the detail moves to `readiness:` warnings in the worker log. `ReadyProbe` now returns `Result<(), &'static str>`.
+- **`/readyz` reasons are fixed strings.** `problems` no longer echoes the lease-registry error, the default launch profile name or the browser executable path; the response keeps its shape and `200`/`503` status, and the detail moves to `readiness:` warnings in the worker log. `ReadyProbe` now returns `Result<(), &'static str>`. A monitor or load-balancer rule that matched on the old reason text (a backend error message, a profile name or an executable path) must match the fixed strings instead, or read the `readiness:` warnings in the worker log; the `ready` flag and the status code are the stable signal.
 
 ## [0.1.1] - 2026-12-08
 
