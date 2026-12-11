@@ -136,9 +136,8 @@ async fn readyz_reports_an_unreachable_lease_registry() {
     down.store(true, Ordering::SeqCst);
     let resp = ops.get("/readyz").await;
     assert_eq!(resp.status(), 503);
-    let text = resp.text().await.unwrap();
-    assert!(!text.contains(CANARY), "{text}");
-    let body: Value = serde_json::from_str(&text).unwrap();
+    let body: Value = resp.json().await.unwrap();
+    assert!(!body.to_string().contains(CANARY));
     assert_eq!(body["ready"], false);
     assert_eq!(
         body["problems"],
@@ -165,9 +164,8 @@ async fn readyz_reasons_never_echo_names_or_probe_internals() {
 
     let resp = ops.get("/readyz").await;
     assert_eq!(resp.status(), 503);
-    let text = resp.text().await.unwrap();
-    assert!(!text.contains(CANARY), "{text}");
-    let body: Value = serde_json::from_str(&text).unwrap();
+    let body: Value = resp.json().await.unwrap();
+    assert!(!body.to_string().contains(CANARY));
     assert_eq!(body["ready"], false);
     assert_eq!(
         body["problems"],
