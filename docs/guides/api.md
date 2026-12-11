@@ -213,7 +213,7 @@ Branch on `code`, not on `message`. A `401` carries `WWW-Authenticate: Bearer`; 
 | Route | Meaning |
 | --- | --- |
 | `GET /healthz` | `200` with body `ok` when the process is alive |
-| `GET /readyz` | `200 {"ready": true}` when the lease store is reachable, the default launch profile exists with a findable executable and the worker is not draining; otherwise `503 {"ready": false, "problems": [...]}` |
+| `GET /readyz` | `200 {"ready": true}` when the lease store is reachable, the default launch profile exists with a findable executable and the worker is not draining; otherwise `503 {"ready": false, "problems": [...]}` with fixed reason strings that carry no backend error text, paths or configured names (the detail is in the worker log) |
 | `GET /metrics` | Prometheus text exposition; see [operations](operations.md#metrics) |
 
 ## Example: a full cycle with curl
