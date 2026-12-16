@@ -155,8 +155,13 @@ impl Redactor {
     pub fn value(&self, value: &mut Value) {
         match value {
             Value::Object(map) => {
+                let sensitive_pair = map
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .is_some_and(|name| is_secret_name(name.trim()));
                 for (name, member) in map.iter_mut() {
-                    if is_secret_name(name) && !member.is_null() && !member.is_boolean() {
+                    let sensitive = (sensitive_pair && name == "value") || is_secret_name(name);
+                    if sensitive && !member.is_null() && !member.is_boolean() {
                         *member = Value::String(REDACTED.to_owned());
                     } else {
                         self.value(member);
@@ -182,6 +187,9 @@ impl Redactor {
         copy
     }
 }
+
+#[cfg(test)]
+mod structured_pairs;
 
 #[cfg(test)]
 mod tests {

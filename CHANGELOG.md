@@ -6,6 +6,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- **`browserx mcp audit summary <path> [--json]`.** Verifies the audit log's hash chain offline and prints counts only: records by phase, bytes read, the longest record and `result` records by outcome. No tool name, argument, identifier, timestamp or text from the log is shown, and an outcome outside the fixed set the server writes is counted as `other`. A log that does not verify, a record over 1 MiB, a log over 1 GiB and a path that is not a regular file are refused. `audit::summarize` is the library entry point.
+
+### Changed
+
+- **`browserx mcp audit verify` bounds the memory it uses.** A record longer than 1 MiB (the largest the writer can continue past) is now reported as a break at its line instead of being read whole, and a line that is not valid UTF-8 is reported as a break at its line (`not valid JSON`) instead of an I/O error.
+
+### Fixed
+
+- MCP redaction now masks sensitive `name`/`value` records in audit data, tool results and prompts while preserving boolean flags and nulls.
+
 ## [0.1.2] - 2026-12-11
 
 Source only, as 0.1.1: no binaries or images are published.

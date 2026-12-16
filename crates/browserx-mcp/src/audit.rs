@@ -25,6 +25,14 @@ use crate::redact::Redactor;
 /// The hash of the entry before the first one.
 pub const GENESIS: &str = "0000000000000000000000000000000000000000000000000000000000000000";
 
+/// The longest record, newline included, that the log accepts. The writer finds the chain's
+/// tail through a window of this size, so a longer line would stop the chain from continuing;
+/// [`verify`] and [`summarize`] treat one as a break instead of reading it into memory.
+pub const MAX_RECORD_BYTES: usize = 1024 * 1024;
+
+/// The largest log [`summarize`] reads.
+pub const MAX_SUMMARY_BYTES: u64 = 1 << 30;
+
 /// Who made a call.
 #[derive(Debug, Clone, Serialize, Default, PartialEq, Eq)]
 pub struct Caller {
@@ -247,7 +255,7 @@ impl Audit {
     /// The sequence number and hash of the last entry, read while holding the file lock.
     fn tail_state(file: &mut File) -> io::Result<(u64, String)> {
         let length = file.metadata()?.len();
-        let window = length.min(1024 * 1024);
+        let window = length.min(MAX_RECORD_BYTES as u64);
         file.seek(SeekFrom::Start(length - window))?;
         let mut tail = Vec::new();
         std::io::Read::take(&mut *file, window).read_to_end(&mut tail)?;
@@ -368,24 +376,65 @@ pub struct Verification {
 /// # Errors
 /// When the file cannot be read.
 pub fn verify(path: &Path) -> io::Result<Verification> {
+    walk(path, u64::MAX, |_, _| {}).map(|(chain, _)| chain)
+}
+
+/// Checks the chain of the log at `path` one record at a time, calling `each` with every
+/// verified record and its length in bytes (newline included). Returns the verification and
+/// the number of bytes read, blank lines included. Memory use is bounded by
+/// [`MAX_RECORD_BYTES`]; reading more than `max_bytes` is an error.
+fn walk(
+    path: &Path,
+    max_bytes: u64,
+    mut each: impl FnMut(&Value, usize),
+) -> io::Result<(Verification, u64)> {
+    let too_large = || {
+        io::Error::new(
+            io::ErrorKind::FileTooLarge,
+            format!("the log is larger than {max_bytes} bytes"),
+        )
+    };
     let file = File::open(path)?;
+    if file.metadata()?.len() > max_bytes {
+        return Err(too_large());
+    }
+    let mut reader = io::BufReader::new(file);
     let mut prev = GENESIS.to_owned();
     let mut expected_seq = 0_u64;
     let mut entries = 0_u64;
-    for (index, line) in io::BufReader::new(file).lines().enumerate() {
-        let line_no = index as u64 + 1;
-        let line = line?;
-        if line.trim().is_empty() {
-            continue;
+    let mut line_no = 0_u64;
+    let mut total = 0_u64;
+    let mut line = Vec::new();
+    loop {
+        line.clear();
+        let read = (&mut reader)
+            .take(MAX_RECORD_BYTES as u64 + 1)
+            .read_until(b'\n', &mut line)?;
+        if read == 0 {
+            break;
+        }
+        line_no += 1;
+        total = total.saturating_add(read as u64);
+        if total > max_bytes {
+            return Err(too_large());
         }
         let broken = |reason: &str| {
-            Ok(Verification {
-                entries,
-                broken: Some((line_no, reason.to_owned())),
-                last_hash: prev.clone(),
-            })
+            Ok((
+                Verification {
+                    entries,
+                    broken: Some((line_no, reason.to_owned())),
+                    last_hash: prev.clone(),
+                },
+                total,
+            ))
         };
-        let Ok(value) = serde_json::from_str::<Value>(&line) else {
+        if read > MAX_RECORD_BYTES {
+            return broken("the record is longer than 1 MiB");
+        }
+        if line.trim_ascii().is_empty() {
+            continue;
+        }
+        let Ok(value) = serde_json::from_slice::<Value>(&line) else {
             return broken("not valid JSON");
         };
         expected_seq += 1;
@@ -415,13 +464,147 @@ pub fn verify(path: &Path) -> io::Result<Verification> {
         }
         prev = recomputed;
         entries += 1;
+        each(&value, read);
     }
-    Ok(Verification {
-        entries,
-        broken: None,
-        last_hash: prev,
-    })
+    Ok((
+        Verification {
+            entries,
+            broken: None,
+            last_hash: prev,
+        },
+        total,
+    ))
 }
+
+/// Counts of the records by phase.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+pub struct PhaseCounts {
+    /// Records written before a call changed something.
+    pub intent: u64,
+    /// Records of a call's final outcome.
+    pub result: u64,
+    /// Records with any other phase text.
+    pub other: u64,
+}
+
+/// Counts of the `result` records by outcome. Every outcome the server writes has its own
+/// counter; any other text is counted as `other` and never reported.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+pub struct OutcomeCounts {
+    /// The call succeeded.
+    pub ok: u64,
+    /// The call failed in the backend or the browser.
+    pub error: u64,
+    /// The safety model refused the call.
+    pub refused: u64,
+    /// The arguments were invalid.
+    pub invalid: u64,
+    /// A rate limit stopped the call.
+    pub rate_limited: u64,
+    /// The call needed an approval first.
+    pub approval_required: u64,
+    /// Any other outcome text.
+    pub other: u64,
+}
+
+impl OutcomeCounts {
+    fn count(&mut self, outcome: Option<&str>) {
+        let counter = match outcome {
+            Some("ok") => &mut self.ok,
+            Some("error") => &mut self.error,
+            Some("refused") => &mut self.refused,
+            Some("invalid") => &mut self.invalid,
+            Some("rate_limited") => &mut self.rate_limited,
+            Some("approval_required") => &mut self.approval_required,
+            _ => &mut self.other,
+        };
+        *counter += 1;
+    }
+}
+
+/// What a verified audit log contains, as counts only: no tool name, argument, caller,
+/// engagement field, timestamp, hash or free text appears in it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+pub struct Summary {
+    /// Verified records.
+    pub records: u64,
+    /// Bytes read from the file, blank lines included.
+    pub bytes: u64,
+    /// Length of the longest record, newline included.
+    pub largest_record_bytes: u64,
+    /// Records by phase.
+    pub phases: PhaseCounts,
+    /// `result` records by outcome.
+    pub outcomes: OutcomeCounts,
+}
+
+impl Summary {
+    fn add(&mut self, value: &Value, record_bytes: usize) {
+        self.largest_record_bytes = self.largest_record_bytes.max(record_bytes as u64);
+        match value["phase"].as_str() {
+            Some("intent") => self.phases.intent += 1,
+            Some("result") => {
+                self.phases.result += 1;
+                self.outcomes.count(value["outcome"].as_str());
+            }
+            _ => self.phases.other += 1,
+        }
+    }
+}
+
+/// Why a log could not be summarized.
+#[derive(Debug, thiserror::Error)]
+pub enum SummaryError {
+    /// The path is not a regular file, cannot be read or is larger than [`MAX_SUMMARY_BYTES`].
+    #[error(transparent)]
+    Io(#[from] io::Error),
+    /// The hash chain does not verify; no counts are given for a log that does not.
+    #[error("the chain breaks at line {line} after {entries} intact entries: {reason}")]
+    Broken {
+        /// The first line that breaks the chain.
+        line: u64,
+        /// Entries that verified before it.
+        entries: u64,
+        /// Why it breaks.
+        reason: String,
+    },
+}
+
+/// Verifies the log at `path` and counts its records, bytes and result outcomes.
+///
+/// The log is read once, offline and in a stream. Nothing from a record is kept except the
+/// counters of [`Summary`].
+///
+/// # Errors
+/// When the path is not a regular file or is larger than [`MAX_SUMMARY_BYTES`], when it cannot
+/// be read, or when the hash chain breaks (an oversized, malformed, edited, removed or moved
+/// record). An empty log is intact and has zero counts.
+pub fn summarize(path: &Path) -> Result<Summary, SummaryError> {
+    summarize_within(path, MAX_SUMMARY_BYTES)
+}
+
+fn summarize_within(path: &Path, max_bytes: u64) -> Result<Summary, SummaryError> {
+    if !std::fs::metadata(path)?.is_file() {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "not a regular file").into());
+    }
+    let mut summary = Summary::default();
+    let (chain, bytes) = walk(path, max_bytes, |value, record_bytes| {
+        summary.add(value, record_bytes);
+    })?;
+    if let Some((line, reason)) = chain.broken {
+        return Err(SummaryError::Broken {
+            line,
+            entries: chain.entries,
+            reason,
+        });
+    }
+    summary.records = chain.entries;
+    summary.bytes = bytes;
+    Ok(summary)
+}
+
+#[cfg(test)]
+mod summary_tests;
 
 #[cfg(test)]
 mod tests {
@@ -429,7 +612,7 @@ mod tests {
 
     use super::*;
 
-    fn caller() -> Caller {
+    pub(super) fn caller() -> Caller {
         Caller {
             transport: "stdio",
             client_name: Some("tester".into()),
@@ -438,7 +621,7 @@ mod tests {
         }
     }
 
-    fn context() -> Context {
+    pub(super) fn context() -> Context {
         Context {
             engagement: Some("ENG-1".into()),
             operator: Some("alice".into()),

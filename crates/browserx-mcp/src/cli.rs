@@ -180,6 +180,16 @@ pub enum AuditCommand {
         /// Audit log (JSONL).
         path: PathBuf,
     },
+    /// Verify an audit log, then print counts only: records, bytes and result outcomes. No tool
+    /// name, argument, identifier, timestamp or text from the log is shown. Fails on a broken
+    /// chain, a record over 1 MiB, a log over 1 GiB or a path that is not a regular file.
+    Summary {
+        /// Audit log (JSONL).
+        path: PathBuf,
+        /// Print one JSON object instead of text.
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 /// `browserx mcp token` commands.
@@ -315,6 +325,38 @@ fn verify(path: &std::path::Path) -> Result<(), McpError> {
             report.entries
         ))),
     }
+}
+
+fn summary(path: &std::path::Path, json: bool) -> Result<(), McpError> {
+    let report = audit::summarize(path).map_err(|e| match e {
+        audit::SummaryError::Io(source) => {
+            McpError::io(format!("cannot read {}", path.display()), source)
+        }
+        broken @ audit::SummaryError::Broken { .. } => McpError::Audit(broken.to_string()),
+    })?;
+    if json {
+        return print(&serde_json::to_string(&report).map_err(|e| McpError::Audit(e.to_string()))?);
+    }
+    let (phases, outcomes) = (report.phases, report.outcomes);
+    print("audit log is intact; counts only (no names, arguments, identifiers or timestamps):")?;
+    print(&format!(
+        "  records:  {} (intent {}, result {}, other {})",
+        report.records, phases.intent, phases.result, phases.other
+    ))?;
+    print(&format!(
+        "  bytes:    {} (largest record {})",
+        report.bytes, report.largest_record_bytes
+    ))?;
+    print(&format!(
+        "  results:  ok {}, error {}, refused {}, invalid {}, rate_limited {}, approval_required {}, other {}",
+        outcomes.ok,
+        outcomes.error,
+        outcomes.refused,
+        outcomes.invalid,
+        outcomes.rate_limited,
+        outcomes.approval_required,
+        outcomes.other
+    ))
 }
 
 fn pick_key(keys: &OperatorKeys, wanted: Option<&str>) -> Result<String, McpError> {
@@ -526,6 +568,9 @@ pub async fn run(
         Some(McpCommand::Audit {
             command: AuditCommand::Verify { path },
         }) => return verify(&path),
+        Some(McpCommand::Audit {
+            command: AuditCommand::Summary { path, json },
+        }) => return summary(&path, json),
         Some(McpCommand::Token {
             command: TokenCommand::New,
         }) => return new_token(),
@@ -643,4 +688,57 @@ pub async fn run(
     ctx.shutdown().await;
     tasks.abort_all();
     outcome
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+    use super::*;
+    use crate::audit::{Audit, Caller, Context, Entry, Phase};
+    use crate::redact::Redactor;
+
+    fn write_log(path: &std::path::Path) {
+        let audit = Audit::open(path, Context::default(), Redactor::default()).unwrap();
+        let caller = Caller {
+            transport: "stdio",
+            ..Caller::default()
+        };
+        for outcome in ["ok", "refused"] {
+            audit
+                .record(&Entry {
+                    phase: Phase::Result,
+                    caller: &caller,
+                    tool: "health",
+                    arguments: &serde_json::json!({}),
+                    outcome,
+                    detail: None,
+                    duration_ms: Some(1),
+                    extra: None,
+                })
+                .unwrap();
+        }
+    }
+
+    #[test]
+    fn audit_summary_succeeds_offline_and_fails_on_a_broken_or_missing_log() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("audit.jsonl");
+        write_log(&path);
+        summary(&path, false).unwrap();
+        summary(&path, true).unwrap();
+
+        let text = std::fs::read_to_string(&path).unwrap();
+        std::fs::write(&path, text.replacen("\"refused\"", "\"ok\"", 1)).unwrap();
+        let error = summary(&path, false).unwrap_err();
+        assert!(matches!(error, McpError::Audit(_)));
+        assert!(
+            error.to_string().contains("the chain breaks at line 2"),
+            "{error}"
+        );
+
+        let missing = dir.path().join("missing.jsonl");
+        let error = summary(&missing, false).unwrap_err();
+        assert!(matches!(error, McpError::Io { .. }), "{error}");
+    }
 }
