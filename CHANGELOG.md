@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+
+- MCP redaction now masks sensitive `name`/`value` records in audit data, tool results and prompts while preserving boolean flags and nulls.
+
 ## [0.1.2] - 2026-12-11
 
 Source only, as 0.1.1: no binaries or images are published.
