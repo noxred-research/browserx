@@ -547,6 +547,20 @@ browserx mcp audit verify mcp-audit.jsonl
 
 `verify` recomputes every hash and exits non-zero at the first entry that was edited, removed or reordered, naming its line. Cutting entries off the end keeps a valid chain, so **store the printed last hash outside the host** (or set `chattr +a` on the file). To rotate, stop the server, move the file away and start again: the new file begins a new chain.
 
+### Audit summary
+
+```sh
+browserx mcp audit summary mcp-audit.jsonl
+# audit log is intact; counts only (no names, arguments, identifiers or timestamps):
+#   records:  142 (intent 40, result 102, other 0)
+#   bytes:    58213 (largest record 1204)
+#   results:  ok 90, error 4, refused 6, invalid 1, rate_limited 0, approval_required 1, other 0
+```
+
+`summary` checks the same hash chain as `verify`, then reports counts only, offline and without contacting the server or any sink. It is meant for sharing the size and shape of a log (capacity planning, retention, a support request) without sharing what happened in it. The output contains no tool name, argument, caller, engagement field, timestamp, hash or free text: only the number of records, the bytes read (blank lines included), the length of the longest record, the records by phase (`intent`, `result`, `other`) and the `result` records by outcome. The outcomes are the fixed set the server writes (`ok`, `error`, `refused`, `invalid`, `rate_limited`, `approval_required`); any other text in a record is counted as `other` and never printed. Add `--json` for one JSON object with the same fields (`records`, `bytes`, `largest_record_bytes`, `phases`, `outcomes`).
+
+The summary is refused, with a non-zero exit and no counts, when the log does not verify, so a broken log is never summarized as if it were sound. It reads the file once in a stream and keeps only the counters. Limits: the path must be a regular file (not a pipe or device); a record, newline included, may be at most 1 MiB (the writer cannot continue past a longer one, and `verify` reports it as a break too); the log may be at most 1 GiB, so rotate before it grows past that. An empty log is intact and reports zeros. A log that a running server is appending to can end in a partly written line; summarize a rotated copy or stop the server first. Like `verify`, `summary` cannot show that entries were cut off the end.
+
 ## Audit export
 
 The hash-chained file stays the authoritative record. Each of the sinks below receives a **copy** of every entry after it was written to the file, with all fields including `seq` and `hash`, so a receiver can recompute the chain (the hash input is described under [Audit log](#audit-log)) and discard duplicates by `(seq, hash)`. Export never fails or slows a call: every sink has its own bounded in-memory queue (`buffer`, default `10000` records) and a background task that sends batches (`batch_size`, `flush_interval_ms`) with bounded timeouts (`request_timeout_ms`). A failed batch is sent again up to 3 times with exponential back-off, then dropped. A record that does not fit into a full queue is dropped at once. Drops are counted per sink and shown in `capabilities` as `export: [{sink, sent, dropped, queued, last_error, state}]`; `last_error` never contains a secret. Delivery is **at-least-once**: after a lost acknowledgement a batch is sent again. The local file is the source for catching up after a drop. On shutdown the queues are flushed once (at most 5 seconds).

@@ -58,7 +58,7 @@ pub enum Command {
     },
     /// Serve the Model Context Protocol (stdio or streamable HTTP) so AI agents can monitor, drive
     /// and explain BrowserX within limits you set. Also: `mcp check`, `mcp audit verify`,
-    /// `mcp token new`.
+    /// `mcp audit summary`, `mcp token new`.
     Mcp(browserx_mcp::McpArgs),
     /// Agent safety and reliability evaluation.
     Agent {
