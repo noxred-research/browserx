@@ -142,3 +142,32 @@ async fn approvals_are_listed_and_signed_from_the_configuration() {
     let cfg = browserx_mcp::Config::load(Path::new(&config)).unwrap();
     assert_eq!(cfg.approvals_dir(), dir.path().join("approvals"));
 }
+
+#[tokio::test]
+async fn audit_review_dispatches_before_any_configuration_and_fails_with_a_fixed_message() {
+    let dir = tempfile::tempdir().unwrap();
+    let missing = dir.path().join("sentinel-file-7c1e.jsonl");
+    let path = missing.to_str().unwrap();
+    let variants: [&[&str]; 4] = [&[], &["--json"], &["--report"], &["--report", "--json"]];
+    for flags in variants {
+        let mut args = vec!["audit-review", path];
+        args.extend_from_slice(flags);
+        // No `--config`, no environment and no server: the only possible failure is the review's.
+        let error = run(&args).await.unwrap_err();
+        assert!(
+            matches!(error, browserx_mcp::McpError::Review(_)),
+            "{error:?}"
+        );
+        let text = error.to_string();
+        assert!(
+            !text.contains("sentinel-file-7c1e") && !text.contains(dir.path().to_str().unwrap()),
+            "{text}"
+        );
+    }
+    // The serving flags do not combine with the review.
+    let mut argv = vec!["browserx-mcp", "audit-review", path, "--config", "x.toml"];
+    assert!(Wrapper::try_parse_from(argv.clone()).is_err());
+    argv.truncate(3);
+    argv.push("--no-such-flag");
+    assert!(Wrapper::try_parse_from(argv).is_err());
+}

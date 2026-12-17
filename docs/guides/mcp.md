@@ -561,6 +561,43 @@ browserx mcp audit summary mcp-audit.jsonl
 
 The summary is refused, with a non-zero exit and no counts, when the log does not verify, so a broken log is never summarized as if it were sound. It reads the file once in a stream and keeps only the counters. Limits: the path must be a regular file (not a pipe or device); a record, newline included, may be at most 1 MiB (the writer cannot continue past a longer one, and `verify` reports it as a break too); the log may be at most 1 GiB, so rotate before it grows past that. An empty log is intact and reports zeros. A log that a running server is appending to can end in a partly written line; summarize a rotated copy or stop the server first. Like `verify`, `summary` cannot show that entries were cut off the end.
 
+### Audit review
+
+```sh
+browserx mcp audit-review mcp-audit.jsonl
+# Product: browser
+# Records: 142
+# ...
+browserx mcp audit-review mcp-audit.jsonl --json > review.json
+browserx mcp audit-review review.json --report
+```
+
+`audit-review` turns one local file into the same few aggregate numbers across compatible products, so a log can be compared or shared without sharing its content. It runs entirely offline: it reads no configuration file, key, environment setting, secret or service, never connects to the server or a sink, and takes no `--config`. It is not a viewer and starts no model.
+
+- **Native mode (default).** `PATH` is a native audit log. It is verified and counted exactly like [`audit summary`](#audit-summary), with the same limits: a regular file, records of at most 1 MiB and a log of at most 1 GiB.
+- **Report mode (`--report`).** `PATH` is a portable report, a JSON file of at most 4096 bytes holding exactly one object with the fields below and nothing else. A report from any of the three products is accepted. It is refused when it has an unknown field, a repeated key, an unknown `schema_version` or `product`, a missing, negative, fractional or overflowing number, counts that do not add up, a second document or text after the object. No part of the file is shown when it is refused.
+
+The result is one flat object (`--json` prints it as one compact line; text prints the same numbers as fixed rows with a short fixed explanation):
+
+| Field | Meaning |
+| --- | --- |
+| `schema_version` | Always `1` |
+| `product` | `browser` here; `crawler` or `proxy` for other producers |
+| `records` | Verified records in the log |
+| `bytes` | Bytes read from the log, blank lines included |
+| `ok`, `error`, `refused` | `result` records with that outcome |
+| `other` | Every remaining record: `intent` records and results with another outcome (`invalid`, `rate_limited`, `approval_required` or unknown) |
+
+`ok`, `error`, `refused` and `other` always add up to `records`. Text output starts with `Product: browser` and `Records: N`.
+
+The output holds numbers only: never a path, tool name, argument, caller, identifier, timestamp, hash or free text, and each run reads exactly one file and keeps nothing between runs. It exits non-zero with a fixed one-line message, no counts and the input untouched when the file is missing, unreadable, not a regular file, over a limit, malformed or, in native mode, when the hash chain breaks. The message never repeats the path or any part of the file.
+
+Read the numbers for what they are:
+
+- **An empty log is not evidence that work succeeded.** It reports zero records, and zero records says nothing about whether the server ran, was used or was configured to log.
+- **Counts are not outcomes of sessions.** Intent and result records of one call are separate records; the numbers are not billing, usage or tenant totals, and bytes are not tokens or cost.
+- **Not authenticated.** A matching chain shows the file is self-consistent, not who wrote it, and cutting entries off the end cannot be seen. A report is whatever its writer typed: it is checked for shape, not against any log.
+
 ## Audit export
 
 The hash-chained file stays the authoritative record. Each of the sinks below receives a **copy** of every entry after it was written to the file, with all fields including `seq` and `hash`, so a receiver can recompute the chain (the hash input is described under [Audit log](#audit-log)) and discard duplicates by `(seq, hash)`. Export never fails or slows a call: every sink has its own bounded in-memory queue (`buffer`, default `10000` records) and a background task that sends batches (`batch_size`, `flush_interval_ms`) with bounded timeouts (`request_timeout_ms`). A failed batch is sent again up to 3 times with exponential back-off, then dropped. A record that does not fit into a full queue is dropped at once. Drops are counted per sink and shown in `capabilities` as `export: [{sink, sent, dropped, queued, last_error, state}]`; `last_error` never contains a secret. Delivery is **at-least-once**: after a lost acknowledgement a batch is sent again. The local file is the source for catching up after a drop. On shutdown the queues are flushed once (at most 5 seconds).
