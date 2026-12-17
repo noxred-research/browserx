@@ -58,7 +58,7 @@ pub enum McpCommand {
     /// bytes, ok, error, refused and other. Reads no configuration, secret or service and prints
     /// no path, name, argument, identifier, timestamp or text. Without `--report` the file is a
     /// native audit log, verified like `audit summary`; with `--report` it is a portable JSON
-    /// report (at most 4096 bytes) from BrowserX, CrawlX or ProxyX.
+    /// report (at most 4096 bytes) from a compatible producer.
     /// Fails with a fixed message and no partial counts. An empty log is not evidence that work
     /// succeeded.
     AuditReview {

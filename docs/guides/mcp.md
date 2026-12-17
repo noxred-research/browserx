@@ -565,14 +565,14 @@ The summary is refused, with a non-zero exit and no counts, when the log does no
 
 ```sh
 browserx mcp audit-review mcp-audit.jsonl
-# Product: browserx
+# Product: browser
 # Records: 142
 # ...
 browserx mcp audit-review mcp-audit.jsonl --json > review.json
 browserx mcp audit-review review.json --report
 ```
 
-`audit-review` turns one local file into the same few aggregate numbers for BrowserX, CrawlX and ProxyX, so a log can be compared or shared without sharing its content. It runs entirely offline: it reads no configuration file, key, environment setting, secret or service, never connects to the server or a sink, and takes no `--config`. It is not a viewer and starts no model.
+`audit-review` turns one local file into the same few aggregate numbers across compatible products, so a log can be compared or shared without sharing its content. It runs entirely offline: it reads no configuration file, key, environment setting, secret or service, never connects to the server or a sink, and takes no `--config`. It is not a viewer and starts no model.
 
 - **Native mode (default).** `PATH` is a native audit log. It is verified and counted exactly like [`audit summary`](#audit-summary), with the same limits: a regular file, records of at most 1 MiB and a log of at most 1 GiB.
 - **Report mode (`--report`).** `PATH` is a portable report, a JSON file of at most 4096 bytes holding exactly one object with the fields below and nothing else. A report from any of the three products is accepted. It is refused when it has an unknown field, a repeated key, an unknown `schema_version` or `product`, a missing, negative, fractional or overflowing number, counts that do not add up, a second document or text after the object. No part of the file is shown when it is refused.
@@ -582,13 +582,13 @@ The result is one flat object (`--json` prints it as one compact line; text prin
 | Field | Meaning |
 | --- | --- |
 | `schema_version` | Always `1` |
-| `product` | `browserx` here; `crawlx` or `proxyx` in a report from those products |
+| `product` | `browser` here; `crawler` or `proxy` for other producers |
 | `records` | Verified records in the log |
 | `bytes` | Bytes read from the log, blank lines included |
 | `ok`, `error`, `refused` | `result` records with that outcome |
 | `other` | Every remaining record: `intent` records and results with another outcome (`invalid`, `rate_limited`, `approval_required` or unknown) |
 
-`ok`, `error`, `refused` and `other` always add up to `records`. Text output starts with `Product: browserx` and `Records: N`.
+`ok`, `error`, `refused` and `other` always add up to `records`. Text output starts with `Product: browser` and `Records: N`.
 
 The output holds numbers only: never a path, tool name, argument, caller, identifier, timestamp, hash or free text, and each run reads exactly one file and keeps nothing between runs. It exits non-zero with a fixed one-line message, no counts and the input untouched when the file is missing, unreadable, not a regular file, over a limit, malformed or, in native mode, when the hash chain breaks. The message never repeats the path or any part of the file.
 
