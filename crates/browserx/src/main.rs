@@ -122,6 +122,10 @@ async fn main() -> Result<()> {
             // stopped server would hang behind a client that keeps the pipe open: exit here.
             match result {
                 Ok(()) => std::process::exit(0),
+                Err(error @ browserx_mcp::McpError::Review(_)) => {
+                    eprintln!("Error: {error}");
+                    std::process::exit(1);
+                }
                 Err(error) => {
                     eprintln!("Error: mcp server stopped with an error: {error}");
                     std::process::exit(1);

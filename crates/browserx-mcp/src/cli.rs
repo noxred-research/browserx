@@ -54,6 +54,23 @@ pub enum McpCommand {
         #[command(subcommand)]
         command: AuditCommand,
     },
+    /// Review one local audit file offline and print aggregate counts only: product, records,
+    /// bytes, ok, error, refused and other. Reads no configuration, secret or service and prints
+    /// no path, name, argument, identifier, timestamp or text. Without `--report` the file is a
+    /// native audit log, verified like `audit summary`; with `--report` it is a portable JSON
+    /// report (at most 4096 bytes) from BrowserX, CrawlX or ProxyX.
+    /// Fails with a fixed message and no partial counts. An empty log is not evidence that work
+    /// succeeded.
+    AuditReview {
+        /// Audit log (JSONL), or with `--report` a portable report (JSON).
+        path: PathBuf,
+        /// Read a portable JSON report instead of a native audit log.
+        #[arg(long)]
+        report: bool,
+        /// Print one compact JSON object instead of text.
+        #[arg(long)]
+        json: bool,
+    },
     /// Bearer token for the HTTP transport.
     Token {
         /// What to do.
@@ -359,6 +376,11 @@ fn summary(path: &std::path::Path, json: bool) -> Result<(), McpError> {
     ))
 }
 
+fn audit_review(path: &std::path::Path, report: bool, json: bool) -> Result<(), McpError> {
+    let text = crate::audit_review::render(path, report, json).map_err(McpError::Review)?;
+    print(&text)
+}
+
 fn pick_key(keys: &OperatorKeys, wanted: Option<&str>) -> Result<String, McpError> {
     let ids: Vec<&str> = keys.ids().collect();
     match (wanted, ids.as_slice()) {
@@ -564,6 +586,10 @@ pub async fn run(
     shutdown: impl Future<Output = ()> + Send + 'static,
 ) -> Result<(), McpError> {
     match args.command {
+        // First and offline: no configuration, secret, service or environment is read.
+        Some(McpCommand::AuditReview { path, report, json }) => {
+            return audit_review(&path, report, json);
+        }
         Some(McpCommand::Check { path }) => return check(&path),
         Some(McpCommand::Audit {
             command: AuditCommand::Verify { path },

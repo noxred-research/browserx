@@ -30,6 +30,9 @@ pub enum McpError {
     /// The shared cache (`[cache]`) is required and cannot be used.
     #[error("cache: {0}")]
     Cache(String),
+    /// An offline audit review failed. The text is fixed and never contains the input or its path.
+    #[error("audit review: {0}")]
+    Review(&'static str),
 }
 
 impl McpError {
