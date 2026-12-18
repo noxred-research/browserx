@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-18
+
+Source release only. No binaries, container images or crates.io packages are published.
+
 ### Added
 
 - **`browserx mcp audit-review <path> [--report] [--json]`.** Reviews one local file offline as aggregate counts only: product, records, bytes and the records that are `ok`, `error`, `refused` or `other`. By default it verifies a native audit log like `audit summary`; with `--report` it reads a portable JSON report (at most 4096 bytes, one strict object) written by a compatible producer. `--json` prints one compact object. It reads no configuration, secret or service, prints no path or content, and fails with a fixed message and no partial counts. An empty log is reported as zero records, not as success.
