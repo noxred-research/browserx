@@ -233,3 +233,31 @@ fn a_log_over_the_size_limit_or_not_a_file_is_refused() {
         other => panic!("{other:?}"),
     }
 }
+
+#[test]
+fn verify_and_summary_refuse_a_final_symlink_directory_and_fifo() {
+    use crate::offline_file::testing::{bounded, fifo};
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("audit.jsonl");
+    let audit = Audit::open(&path, context(), Redactor::default()).unwrap();
+    entry(&audit, Phase::Result, "ok");
+    entry(&audit, Phase::Result, "error");
+    let link = dir.path().join("latest.jsonl");
+    std::os::unix::fs::symlink(&path, &link).unwrap();
+    let pipe = dir.path().join("pipe.jsonl");
+    fifo(&pipe);
+
+    // The regular file keeps its prior verdict and counts.
+    assert_eq!(verify(&path).unwrap().entries, 2);
+    assert_eq!(summarize(&path).unwrap().records, 2);
+
+    let refused = [link, dir.path().to_path_buf(), pipe];
+    let results =
+        bounded(move || refused.map(|input| (verify(&input).is_err(), summarize(&input))));
+    for (verify_failed, summary) in results {
+        assert!(verify_failed);
+        // An I/O failure, not a broken chain, and never a clean empty summary.
+        assert!(matches!(summary, Err(SummaryError::Io(_))), "{summary:?}");
+    }
+}

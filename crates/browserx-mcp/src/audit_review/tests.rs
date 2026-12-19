@@ -1,3 +1,5 @@
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
 use super::*;
 
 const SAMPLE: &str = r#"{"schema_version":1,"product":"crawler","records":10,"bytes":9100,"ok":1,"error":2,"refused":3,"other":4}"#;
@@ -74,4 +76,113 @@ fn empty_input_is_not_an_empty_workload() -> Result<(), &'static str> {
             .contains("does not establish workload success")
     );
     Ok(())
+}
+
+fn native_log(dir: &std::path::Path) -> std::path::PathBuf {
+    use crate::audit::{Audit, Caller, Context, Entry, Phase};
+    use crate::redact::Redactor;
+
+    let path = dir.join("audit.jsonl");
+    let audit = Audit::open(&path, Context::default(), Redactor::default()).unwrap();
+    for outcome in ["ok", "refused"] {
+        audit
+            .record(&Entry {
+                phase: Phase::Result,
+                caller: &Caller::default(),
+                tool: "health",
+                arguments: &serde_json::json!({}),
+                outcome,
+                detail: None,
+                duration_ms: Some(1),
+                extra: None,
+            })
+            .unwrap();
+    }
+    path
+}
+
+#[test]
+fn regular_log_and_report_review_as_before() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = native_log(dir.path());
+    let text = render(&log, false, false).unwrap();
+    assert!(text.starts_with("Product: browser\nRecords: 2\n"), "{text}");
+    assert!(text.contains("\nOK: 1\nError: 0\nRefused: 1\nOther: 0\n"));
+    let json = render(&log, false, true).unwrap();
+
+    let report = dir.path().join("review.json");
+    std::fs::write(&report, &json).unwrap();
+    assert_eq!(render(&report, true, true).unwrap(), json);
+    assert_eq!(
+        render(&report, true, false).unwrap(),
+        render(&log, false, false).unwrap()
+    );
+}
+
+#[test]
+fn a_final_symlink_directory_or_fifo_is_never_reviewed() {
+    use crate::offline_file::testing::{bounded, fifo};
+
+    let dir = tempfile::tempdir().unwrap();
+    let log = native_log(dir.path());
+    let report = dir.path().join("review.json");
+    std::fs::write(&report, SAMPLE).unwrap();
+    let log_link = dir.path().join("log-link");
+    let report_link = dir.path().join("report-link");
+    std::os::unix::fs::symlink(&log, &log_link).unwrap();
+    std::os::unix::fs::symlink(&report, &report_link).unwrap();
+    let pipe = dir.path().join("pipe");
+    fifo(&pipe);
+    let directory = dir.path().to_path_buf();
+    assert!(render(&log, false, true).is_ok());
+    assert!(render(&report, true, true).is_ok());
+
+    let results = bounded(move || {
+        [
+            render(&log_link, false, false),
+            render(&log_link, false, true),
+            render(&report_link, true, false),
+            render(&report_link, true, true),
+            render(&directory, false, false),
+            render(&directory, true, false),
+            render(&pipe, false, false),
+            render(&pipe, true, false),
+        ]
+    });
+    assert_eq!(
+        results.map(|result| result.unwrap_err()),
+        [
+            UNVERIFIED,
+            UNVERIFIED,
+            "cannot read portable audit report",
+            "cannot read portable audit report",
+            UNVERIFIED,
+            "cannot read portable audit report",
+            UNVERIFIED,
+            "cannot read portable audit report",
+        ]
+    );
+}
+
+#[test]
+fn report_boundary_and_broken_inputs_still_fail_visibly() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("review.json");
+    let mut input = SAMPLE.as_bytes().to_vec();
+    input.resize(MAX_REPORT_BYTES, b' ');
+    std::fs::write(&path, &input).unwrap();
+    assert!(render(&path, true, true).is_ok());
+    input.push(b' ');
+    std::fs::write(&path, &input).unwrap();
+    assert_eq!(
+        render(&path, true, true).unwrap_err(),
+        "cannot read portable audit report"
+    );
+    std::fs::write(&path, SAMPLE.replace("\"other\":4", "\"other\":5")).unwrap();
+    assert_eq!(render(&path, true, true).unwrap_err(), INVALID);
+
+    let log = native_log(dir.path());
+    let text = std::fs::read_to_string(&log).unwrap();
+    std::fs::write(&log, text.replacen("\"refused\"", "\"ok\"", 1)).unwrap();
+    assert_eq!(render(&log, false, false).unwrap_err(), UNVERIFIED);
 }

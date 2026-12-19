@@ -545,7 +545,7 @@ browserx mcp audit verify mcp-audit.jsonl
 # audit log is intact: 142 entries, last hash 9a60...
 ```
 
-`verify` recomputes every hash and exits non-zero at the first entry that was edited, removed or reordered, naming its line. Cutting entries off the end keeps a valid chain, so **store the printed last hash outside the host** (or set `chattr +a` on the file). To rotate, stop the server, move the file away and start again: the new file begins a new chain.
+`verify` recomputes every hash and exits non-zero at the first entry that was edited, removed or reordered, naming its line. `PATH` must be a regular file, as for the other offline audit commands: see [Offline input files](#offline-input-files). Cutting entries off the end keeps a valid chain, so **store the printed last hash outside the host** (or set `chattr +a` on the file). To rotate, stop the server, move the file away and start again: the new file begins a new chain.
 
 ### Audit summary
 
@@ -559,7 +559,17 @@ browserx mcp audit summary mcp-audit.jsonl
 
 `summary` checks the same hash chain as `verify`, then reports counts only, offline and without contacting the server or any sink. It is meant for sharing the size and shape of a log (capacity planning, retention, a support request) without sharing what happened in it. The output contains no tool name, argument, caller, engagement field, timestamp, hash or free text: only the number of records, the bytes read (blank lines included), the length of the longest record, the records by phase (`intent`, `result`, `other`) and the `result` records by outcome. The outcomes are the fixed set the server writes (`ok`, `error`, `refused`, `invalid`, `rate_limited`, `approval_required`); any other text in a record is counted as `other` and never printed. Add `--json` for one JSON object with the same fields (`records`, `bytes`, `largest_record_bytes`, `phases`, `outcomes`).
 
-The summary is refused, with a non-zero exit and no counts, when the log does not verify, so a broken log is never summarized as if it were sound. It reads the file once in a stream and keeps only the counters. Limits: the path must be a regular file (not a pipe or device); a record, newline included, may be at most 1 MiB (the writer cannot continue past a longer one, and `verify` reports it as a break too); the log may be at most 1 GiB, so rotate before it grows past that. An empty log is intact and reports zeros. A log that a running server is appending to can end in a partly written line; summarize a rotated copy or stop the server first. Like `verify`, `summary` cannot show that entries were cut off the end.
+The summary is refused, with a non-zero exit and no counts, when the log does not verify, so a broken log is never summarized as if it were sound. It reads the file once in a stream and keeps only the counters. Limits: the path must be a regular file (not a symlink, directory, pipe or device); a record, newline included, may be at most 1 MiB (the writer cannot continue past a longer one, and `verify` reports it as a break too); the log may be at most 1 GiB, so rotate before it grows past that. An empty log is intact and reports zeros. A log that a running server is appending to can end in a partly written line; summarize a rotated copy or stop the server first. Like `verify`, `summary` cannot show that entries were cut off the end.
+
+### Offline input files
+
+`audit verify`, `audit summary` and `audit-review` (log and `--report` alike) share one read-only file policy. The input is opened once and the opened handle is checked and read; the path is never looked up a second time. A final symlink, a directory and any special file (a named pipe, socket or device) are refused, so an unattended job cannot be redirected to another file or stall on a pipe that has no writer. Hard links to a regular file are accepted. Sizes keep their limits (records of at most 1 MiB, a log of at most 1 GiB, a report of at most 4096 bytes) and are enforced while reading.
+
+The check covers the last path component only. A symlink in a parent directory is followed, and the policy does not show who wrote the file or stop a writer that appends while it is read: select a rotated, completed file. Output and error messages never contain file content.
+
+A refused input is an I/O failure (`cannot read <path>`, or the fixed `audit-review` message), not a broken chain, and prints no counts. Nothing about the formats or existing regular files changes, and no report needs rewriting.
+
+**Migrating scheduled jobs.** A job that passes a `latest` or `current` symlink must pass the retained file it points to instead. Resolve it in the job from a location you trust, for example `target=$(readlink -f /var/log/browserx/audit-latest.jsonl)`, or name the rotated file directly. Do not remove the check or copy the log through a pipe to get around it.
 
 ### Audit review
 
@@ -574,7 +584,7 @@ browserx mcp audit-review review.json --report
 
 `audit-review` turns one local file into the same few aggregate numbers across compatible products, so a log can be compared or shared without sharing its content. It runs entirely offline: it reads no configuration file, key, environment setting, secret or service, never connects to the server or a sink, and takes no `--config`. It is not a viewer and starts no model.
 
-- **Native mode (default).** `PATH` is a native audit log. It is verified and counted exactly like [`audit summary`](#audit-summary), with the same limits: a regular file, records of at most 1 MiB and a log of at most 1 GiB.
+- **Native mode (default).** `PATH` is a native audit log. It is verified and counted exactly like [`audit summary`](#audit-summary), with the same limits: a regular file (see [Offline input files](#offline-input-files)), records of at most 1 MiB and a log of at most 1 GiB.
 - **Report mode (`--report`).** `PATH` is a portable report, a JSON file of at most 4096 bytes holding exactly one object with the fields below and nothing else. A report from any of the three products is accepted. It is refused when it has an unknown field, a repeated key, an unknown `schema_version` or `product`, a missing, negative, fractional or overflowing number, counts that do not add up, a second document or text after the object. No part of the file is shown when it is refused.
 
 The result is one flat object (`--json` prints it as one compact line; text prints the same numbers as fixed rows with a short fixed explanation):
@@ -590,7 +600,7 @@ The result is one flat object (`--json` prints it as one compact line; text prin
 
 `ok`, `error`, `refused` and `other` always add up to `records`. Text output starts with `Product: browser` and `Records: N`.
 
-The output holds numbers only: never a path, tool name, argument, caller, identifier, timestamp, hash or free text, and each run reads exactly one file and keeps nothing between runs. It exits non-zero with a fixed one-line message, no counts and the input untouched when the file is missing, unreadable, not a regular file, over a limit, malformed or, in native mode, when the hash chain breaks. The message never repeats the path or any part of the file.
+The output holds numbers only: never a path, tool name, argument, caller, identifier, timestamp, hash or free text, and each run reads exactly one file and keeps nothing between runs. It exits non-zero with a fixed one-line message, no counts and the input untouched when the file is missing, unreadable, a symlink or otherwise not a regular file, over a limit, malformed or, in native mode, when the hash chain breaks. The message never repeats the path or any part of the file.
 
 Read the numbers for what they are:
 

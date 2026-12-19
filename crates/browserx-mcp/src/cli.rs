@@ -767,4 +767,21 @@ mod tests {
         let error = summary(&missing, false).unwrap_err();
         assert!(matches!(error, McpError::Io { .. }), "{error}");
     }
+
+    #[test]
+    fn audit_commands_refuse_a_symlink_to_a_valid_log() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("audit.jsonl");
+        write_log(&path);
+        let link = dir.path().join("latest.jsonl");
+        std::os::unix::fs::symlink(&path, &link).unwrap();
+        verify(&path).unwrap();
+        assert!(matches!(verify(&link), Err(McpError::Io { .. })));
+        assert!(matches!(summary(&link, false), Err(McpError::Io { .. })));
+        assert!(matches!(summary(&link, true), Err(McpError::Io { .. })));
+        assert!(matches!(
+            audit_review(&link, false, false),
+            Err(McpError::Review(_))
+        ));
+    }
 }
