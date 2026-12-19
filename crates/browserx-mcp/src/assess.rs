@@ -268,8 +268,7 @@ fn recovery_check(pool: &PoolSnapshot) -> Check {
         .recoveries
         .iter()
         .filter(|(outcome, _)| outcome.as_str() != "lost")
-        .map(|(_, n)| *n)
-        .sum();
+        .fold(0_u64, |total, (_, n)| total.saturating_add(*n));
     let (status, summary, remediation) = if lost > 0 {
         (
             Grade::Fail,
@@ -444,6 +443,15 @@ mod tests {
         let (_, overall, checks) = run(&ready(), &refused);
         assert_eq!(overall, Grade::Fail);
         assert_eq!(grade(&checks, "queue_saturation"), Grade::Fail);
+    }
+
+    #[test]
+    fn overflowing_recovery_totals_cannot_turn_a_failure_into_a_pass() {
+        let overloaded = pool(|p| {
+            p.recoveries.insert("fresh_process".to_owned(), u64::MAX);
+            p.recoveries.insert("restored_from_snapshot".to_owned(), 1);
+        });
+        assert_eq!(run(&ready(), &overloaded).1, Grade::Fail);
     }
 
     #[test]

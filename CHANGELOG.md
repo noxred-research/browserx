@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+
+- Pool health checks no longer wrap large recovery totals. The sampler ignores unrelated and non-finite samples and reports an unavailable launch average when the sum is missing or invalid, rather than reporting zero.
+
 ### Changed
 
 - **Offline audit commands read only a concrete regular file.** `browserx mcp audit verify`, `audit summary` and `audit-review` (log and `--report`) now open their input once, without following a final symlink or blocking, and check the opened handle instead of the path. A final symlink, a directory, a named pipe or another special file is refused as an I/O failure with no counts. Regular files, hard links, limits, verdicts and output are unchanged. A scheduled job that passes a `latest` symlink must pass the retained file instead; see [Offline input files](docs/guides/mcp.md#offline-input-files).

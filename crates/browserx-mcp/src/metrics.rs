@@ -66,13 +66,13 @@ fn parse_labels(text: &str) -> Vec<(String, String)> {
 }
 
 impl MetricSet {
-    /// Parses the Prometheus text exposition format; malformed lines are skipped.
+    /// Parses finite BrowserX samples from Prometheus text; skips unrelated or malformed lines.
     #[must_use]
     pub fn parse(text: &str) -> Self {
         let mut series = Vec::new();
         for line in text.lines() {
             let line = line.trim();
-            if line.is_empty() || line.starts_with('#') {
+            if !line.starts_with("browserx_") {
                 continue;
             }
             let (head, value) = match line.rsplit_once(' ') {
@@ -82,6 +82,9 @@ impl MetricSet {
             let Ok(value) = value.trim().parse::<f64>() else {
                 continue;
             };
+            if !value.is_finite() {
+                continue;
+            }
             let (name, labels) = match head.split_once('{') {
                 Some((name, rest)) => (
                     name.trim(),
@@ -204,10 +207,12 @@ impl PoolSnapshot {
                 baseline.map(|(set, _)| set.by_label(name, label)).as_ref(),
             )
         };
-        let count = newest
+        let launch_seconds_avg = newest
             .scalar("browserx_launch_seconds_count")
-            .unwrap_or(0.0);
-        let sum = newest.scalar("browserx_launch_seconds_sum").unwrap_or(0.0);
+            .filter(|count| *count >= 1.0)
+            .zip(newest.scalar("browserx_launch_seconds_sum"))
+            .filter(|(_, sum)| *sum >= 0.0)
+            .map(|(count, sum)| sum / count);
         Self {
             sessions: counts("browserx_sessions", "status"),
             browsers: counts("browserx_browsers", "isolation"),
@@ -225,7 +230,7 @@ impl PoolSnapshot {
                     set.scalar("browserx_egress_refused_total").unwrap_or(0.0),
                 )
             }),
-            launch_seconds_avg: (count > 0.0).then(|| sum / count),
+            launch_seconds_avg,
         }
     }
 
@@ -336,6 +341,26 @@ browserx_launch_seconds_sum 3\nbrowserx_launch_seconds_count 2\n";
         assert_eq!(set.by_label("browserx_sessions", "status")["lost"], 1.0);
         assert_eq!(set.scalar("missing"), None);
         assert!(MetricSet::parse("garbage\n# only comments\n").is_empty());
+    }
+
+    #[test]
+    fn unrelated_or_nonfinite_samples_do_not_invent_a_measurement() {
+        let set = MetricSet::parse("process_cpu_seconds_total 1\nbrowserx_queue_depth NaN\n");
+        assert!(set.is_empty());
+        for sum in [
+            "",
+            "browserx_launch_seconds_sum +Inf",
+            "browserx_launch_seconds_sum -1",
+        ] {
+            let set = MetricSet::parse(&format!("browserx_launch_seconds_count 2\n{sum}"));
+            assert_eq!(PoolSnapshot::compute(&set, None).launch_seconds_avg, None);
+        }
+        let set =
+            MetricSet::parse("browserx_launch_seconds_count 2\nbrowserx_launch_seconds_sum 0");
+        assert_eq!(
+            PoolSnapshot::compute(&set, None).launch_seconds_avg,
+            Some(0.0)
+        );
     }
 
     #[test]
