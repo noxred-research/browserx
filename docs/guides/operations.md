@@ -145,7 +145,52 @@ Rotation without losing restorable state:
 
 A snapshot sealed with a key that is neither active nor retired cannot be opened; the restore fails with a `crypto` error (`unknown key_id <id>` in the worker log, a generic `500` for the client). A retired key needs a `key_id` distinct from the active one.
 
-When a key may have leaked, rotation is not enough: every snapshot sealed with it holds session cookies that are credentials. Delete those snapshots (`DELETE /v1/profiles/{id}`), drop the key from the configuration and invalidate the sessions at the sites involved.
+When a key may have leaked, rotation is not enough: every snapshot sealed with it holds session cookies that are credentials. Follow [suspected exposure](#suspected-exposure).
+
+## Suspected exposure
+
+Use this section when a snapshot key file, a sealed snapshot, a backup of `state_dir` or a profile directory may have been readable by someone who should not have had it. It is a custody incident. A key you cannot find is a different problem, covered under [a missing recovery key](#a-missing-recovery-key).
+
+What rotation does and does not do. Rotating the snapshot key changes which key seals **new** snapshots. It does not change a copy that already exists. Anyone who holds a copy of a snapshot and the key that sealed it can read its cookies, whatever the worker is configured with today. Profile directories and their backups hold the same cookies in plain form, with no key at all. Only the site that issued a cookie can make a copy of it useless.
+
+1. **Stop distribution.** Pause backup copy and replication jobs for the affected state. Revoke or narrow access to the places the copies sit: backup storage, replicas and the object store behind `[object_store]` (including old object versions). Do not delete anything yet.
+2. **Scope it.** Write down which key ids, which profiles and which copies are involved. `browserx doctor --config browserx.toml` prints the active key id, and `GET /v1/profiles/{id}/snapshots` shows the `key_id` of every retained snapshot. Do not print or paste key file contents. Record the disposition and counts (for example "3 profiles, 2 backups, 1 key id"), never cookie values, key material or snapshot bytes.
+3. **Isolate the copies.** Move affected backups and files to a restricted location with owner-only permissions, off the worker's host if it was the exposed one. Do not restore them into a running worker, open them on a shared machine or hand them to review tooling.
+4. **Revoke at the sites.** Invalidate the sessions behind the cookies at every site involved: sign out everywhere, reset the credentials or tokens the sessions used. This is the step that revokes anything. It is needed whether the key, the snapshots or both were exposed, because the exposed set may hold a copy you cannot enumerate.
+5. **Rotate what the worker uses.** Follow [snapshot key](#snapshot-key) to move new snapshots to a fresh key. If an API key or a lease token may also have been exposed, rotate it as described above.
+6. **Remove the affected state.** End the sessions that use an affected profile (`DELETE /v1/profiles/{id}` answers `409` while one does), then delete the profile. Delete affected backups and object versions as well, according to your retention rules. Remove a retired key from `storage.retired_snapshot_key_files` only after every snapshot sealed with it is gone or no longer needed. Dropping it earlier makes those snapshots unrestorable.
+7. **Resume.** Return to normal operation only when the data owner confirms that the copies are isolated, that access at the sites has been revoked, and that the [recovery drill](#recovery-drill) below passes on a clean scratch directory.
+
+### Retention and restore
+
+- Keep the active key and every retired key you may still need to open a retained snapshot, in custody separate from the snapshots, with owner-only permissions and outside `state_dir`. A backup that restores files is not proof that the snapshots can be opened: it must come with the key that sealed them.
+- `session.snapshot_keep` bounds how many versions of a profile stay on disk. Pruning can remove the last live snapshot sealed with a retired key, but not the copies in your backups. Check the `key_id` values from `GET /v1/profiles/{id}/snapshots` before you drop a retired key from the configuration, and keep the old key in custody while any backup sealed with it still has to restore.
+- Give backups an expiry that matches your retention rules and apply it to every copy: when you delete a profile, delete it from backups, replicas and object versions too. A deleted profile that survives in last month's backup is still exposed.
+- To restore, follow [restoring a backup](#backups): put the files in place with owner-only permissions, configure the active key and list each key that sealed a retained snapshot under `storage.retired_snapshot_key_files`, start the worker and check `/readyz` and `browserx_recoveries_total`. A restore that is not exercised cannot be relied on.
+
+### Recovery drill
+
+Run the drill after a key change, after a restore procedure change, and on a schedule. Use a scratch `state_dir`, synthetic data only and no real sites or credentials. The drill proves three things: a new snapshot uses the active key, an older snapshot opens only with the key that sealed it, and without that key the restore fails explicitly and starts no browser.
+
+1. Generate two key files with `browserx snapshot-key new`. Configure a scratch worker with the first as active and start it.
+2. Create a `persistence = "snapshot"` session without visiting any site, call `POST /v1/sessions/{id}/snapshot`, then release the session. Note the `profile_id`.
+3. Check that `GET /v1/profiles/{id}/snapshots` shows the key id the active key file carries (`browserx doctor --config` prints it).
+4. Stop the worker. Make the second key the active one and leave the first out of the configuration.
+5. Start the worker and create a session with the same `profile_id`. It must fail with `500 internal error`, with `unknown key_id <first key id>` in the worker log. No browser may start (`browserx_browsers` stays at 0), and the profile and its snapshots must still be there.
+6. List the first key under `storage.retired_snapshot_key_files` and restart. The same request must now succeed with `last_recovery` set to `restored_from_snapshot`, and new snapshots use the second key.
+7. Delete the scratch profile, state directory and key files.
+
+The test `restore_without_the_designated_retired_key_fails_and_launches_no_browser` in `crates/browserx-server/tests/snapshot_key_custody.rs` runs steps 2 to 6 against synthetic state without a browser.
+
+### A missing recovery key
+
+If a snapshot cannot be opened because its key is neither active nor retired, treat it as an availability incident. A new session on that profile fails as in the drill. A running session that needs recovery fails its recovery attempts and ends as `lost` (`browserx_recoveries_total{outcome="lost"}` rises, `BrowserXRecoveryLost` fires).
+
+1. Read the worker log for `unknown key_id <id>` and find that key in your custody records.
+2. Restore the key file from its separate backup, with `0600` permissions and outside `state_dir`, list it under `storage.retired_snapshot_key_files` and restart.
+3. If no copy of the key exists, the snapshot cannot be recovered. The data owner decides whether to delete the profile (`DELETE /v1/profiles/{id}`) and start a new one.
+
+Do not work around the failure: do not edit snapshot files or their `key_id`, do not copy the snapshots to another worker without the key, and do not generate a key file with a guessed id. A missing key is not permission to bypass verification. If the key's absence is unexplained (it may have been taken, not lost), treat it as an exposure as well and follow the steps above.
 
 ## Restarts and upgrades
 
