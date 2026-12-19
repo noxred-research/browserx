@@ -33,6 +33,10 @@ services:
       # sandbox needs, so the sandbox stays on (derived from moby/profiles
       # seccomp/default.json at 9ee3204). Path is relative to this file.
       - seccomp=./seccomp-chromium.json
-    read_only: false
+    # Keep durable files in browserx-state. Chromium and its helpers need scratch
+    # space, but not a writable root filesystem.
+    read_only: true
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,mode=1777,size=512m
 volumes:
   browserx-state:
