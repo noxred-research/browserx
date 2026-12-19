@@ -46,6 +46,43 @@ Useful alerts:
 | `browserx_launch_seconds` p95 climbs | Host saturation or a slow executable |
 | `/readyz` fails while `/healthz` passes | The worker is alive but cannot serve: store, launch profile or draining |
 
+### Worker alerts
+
+Start with the [Prometheus example](../../deploy/monitoring/prometheus.example.yml) and
+[worker rules](../../deploy/monitoring/prometheus-rules.yml). Keep the `browserx` job name, set one
+target per worker and use unique `instance` labels. The example assumes Prometheus runs on the
+worker host. Do not expose the ops listener publicly. From the repository root, check before reloading:
+
+```sh
+cd deploy/monitoring
+promtool check config prometheus.example.yml
+promtool check rules prometheus-rules.yml
+promtool test rules prometheus-rules.test.yml
+```
+
+Import the [Grafana dashboard](../../deploy/monitoring/grafana/browserx-workers.json), select
+the Prometheus data source and filter by worker. Its path is `/d/browserx-workers` relative to Grafana.
+Route `severity=page` to on-call and `severity=ticket` to the work queue. Send `severity=watchdog`
+to a separate heartbeat receiver; configure it to notify on **absence**, not on receipt.
+The sample does not configure notification destinations.
+
+| Alert | First response | Recovery check |
+| --- | --- | --- |
+| `BrowserXWorkerDown` | After two minutes of failed scrapes, check the worker supervisor, ops address and scrape path. Check `/healthz` locally before restarting. | `up` returns to 1 and `/readyz` passes. |
+| `BrowserXTargetsMissing` | No targets remain for five minutes. Check service discovery, job name and the last Prometheus reload. Compare the target list with worker inventory. | Every expected worker appears, not just one. |
+| `BrowserXMetricsMissing` | A successful scrape lacks the queue gauge for five minutes. Check the port and metric relabeling. | Each target exposes `browserx_queue_depth` even at zero. |
+| `BrowserXAdmissionPressure` | Ten minutes of waiting with recent timeouts or full queues. Inspect capacity, lease expiry and memory before increasing browser limits. Quota refusals do not trigger this alert. | The queue drains and timeouts and overflows stop. |
+| `BrowserXSnapshotsFailing` | Failed writes persist across five-minute windows for 15 minutes. Check disk space, permissions and key availability. Preserve old keys and backups. | A new snapshot succeeds and a controlled restore passes. |
+| `BrowserXRecoveryLost` | A loss occurred in the last hour. Correlate crashes, restart times and memory pressure. Check configured recovery policy before treating a loss as unexpected. | Confirm recovery on a disposable session; historical losses stay visible for one hour. |
+| `BrowserXLaunchSlow` | Estimated launch p95 exceeds five seconds for ten minutes. Check CPU, memory and the executable version. Inspect sample volume before changing limits. | Launches return below threshold under representative load. |
+| `BrowserXWatchdog` | On missed heartbeats, check rule evaluation, Alertmanager routing and the receiver independently of worker health. | Confirm a fresh heartbeat reaches the receiver. |
+
+A successful scrape does not prove readiness. Probe `/healthz` and `/readyz` separately and monitor
+host disk and memory. A worker removed from discovery while others remain needs an inventory check.
+For a staging drill, silence production routes, remove one test target, then stop its scrape endpoint
+after restoring discovery. Verify missing-target and down notifications separately, restore the endpoint,
+and confirm resolution. Record notification and recovery times. Never use production sessions for the drill.
+
 ## Logs
 
 Structured logs go to standard error through `tracing`. Choose the format with `--log-format json|text` on `browserx serve` and the filter with `RUST_LOG` (default `info`). Examples: `RUST_LOG=info,browserx_pool=debug`, `RUST_LOG=browserx_egress=debug`.

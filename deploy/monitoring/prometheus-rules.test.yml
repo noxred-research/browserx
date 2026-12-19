@@ -1,0 +1,231 @@
+rule_files: [prometheus-rules.yml]
+evaluation_interval: 1m
+tests:
+  - name: Sustained failures on one worker
+    interval: 1m
+    input_series:
+      - series: 'up{job="browserx",instance="w1"}'
+        values: '1+0x25'
+      - series: 'browserx_queue_depth{job="browserx",instance="w1"}'
+        values: '2+0x25'
+      - series: 'browserx_admissions_total{job="browserx",instance="w1",result="queue_full"}'
+        values: '0+1x25'
+      - series: 'browserx_snapshots_total{job="browserx",instance="w1",result="failed"}'
+        values: '0+1x25'
+      - series: 'browserx_recoveries_total{job="browserx",instance="w1",outcome="lost"}'
+        values: '0+1x25'
+      - series: 'browserx_launch_seconds_bucket{job="browserx",instance="w1",le="5"}'
+        values: '0+1x25'
+      - series: 'browserx_launch_seconds_bucket{job="browserx",instance="w1",le="10"}'
+        values: '0+10x25'
+      - series: 'browserx_launch_seconds_bucket{job="browserx",instance="w1",le="+Inf"}'
+        values: '0+10x25'
+    alert_rule_test:
+      - alertname: BrowserXWorkerDown
+        eval_time: 20m
+        exp_alerts: []
+      - alertname: BrowserXTargetsMissing
+        eval_time: 20m
+        exp_alerts: []
+      - alertname: BrowserXMetricsMissing
+        eval_time: 20m
+        exp_alerts: []
+      - alertname: BrowserXAdmissionPressure
+        eval_time: 20m
+        exp_alerts:
+          - exp_labels:
+              severity: "page"
+              job: "browserx"
+              instance: "w1"
+            exp_annotations:
+              summary: "Admissions are backing up and timing out or overflowing"
+              runbook_url: "https://github.com/noxred-research/browserx/blob/main/docs/guides/operations.md#worker-alerts"
+              dashboard: "/d/browserx-workers"
+      - alertname: BrowserXSnapshotsFailing
+        eval_time: 20m
+        exp_alerts:
+          - exp_labels:
+              severity: "page"
+              job: "browserx"
+              instance: "w1"
+            exp_annotations:
+              summary: "Snapshot failures persist"
+              runbook_url: "https://github.com/noxred-research/browserx/blob/main/docs/guides/operations.md#worker-alerts"
+              dashboard: "/d/browserx-workers"
+      - alertname: BrowserXRecoveryLost
+        eval_time: 20m
+        exp_alerts:
+          - exp_labels:
+              severity: "ticket"
+              job: "browserx"
+              instance: "w1"
+            exp_annotations:
+              summary: "At least one session was lost during recovery"
+              runbook_url: "https://github.com/noxred-research/browserx/blob/main/docs/guides/operations.md#worker-alerts"
+              dashboard: "/d/browserx-workers"
+      - alertname: BrowserXLaunchSlow
+        eval_time: 20m
+        exp_alerts:
+          - exp_labels:
+              severity: "ticket"
+              job: "browserx"
+              instance: "w1"
+            exp_annotations:
+              summary: "Launch p95 exceeds five seconds"
+              runbook_url: "https://github.com/noxred-research/browserx/blob/main/docs/guides/operations.md#worker-alerts"
+              dashboard: "/d/browserx-workers"
+      - alertname: BrowserXWatchdog
+        eval_time: 20m
+        exp_alerts:
+          - exp_labels:
+              severity: "watchdog"
+            exp_annotations:
+              summary: "BrowserX alert pipeline heartbeat"
+              runbook_url: "https://github.com/noxred-research/browserx/blob/main/docs/guides/operations.md#worker-alerts"
+              dashboard: "/d/browserx-workers"
+
+  - name: Down target
+    interval: 1m
+    input_series:
+      - series: 'up{job="browserx",instance="w1"}'
+        values: '0+0x25'
+    alert_rule_test:
+      - alertname: BrowserXWorkerDown
+        eval_time: 20m
+        exp_alerts:
+          - exp_labels:
+              severity: "page"
+              job: "browserx"
+              instance: "w1"
+            exp_annotations:
+              summary: "Worker scrape failed"
+              runbook_url: "https://github.com/noxred-research/browserx/blob/main/docs/guides/operations.md#worker-alerts"
+              dashboard: "/d/browserx-workers"
+      - alertname: BrowserXTargetsMissing
+        eval_time: 20m
+        exp_alerts: []
+      - alertname: BrowserXMetricsMissing
+        eval_time: 20m
+        exp_alerts: []
+      - alertname: BrowserXAdmissionPressure
+        eval_time: 20m
+        exp_alerts: []
+      - alertname: BrowserXSnapshotsFailing
+        eval_time: 20m
+        exp_alerts: []
+      - alertname: BrowserXRecoveryLost
+        eval_time: 20m
+        exp_alerts: []
+      - alertname: BrowserXLaunchSlow
+        eval_time: 20m
+        exp_alerts: []
+
+  - name: Successful scrape of wrong endpoint
+    interval: 1m
+    input_series:
+      - series: 'up{job="browserx",instance="w1"}'
+        values: '1+0x25'
+    alert_rule_test:
+      - alertname: BrowserXWorkerDown
+        eval_time: 20m
+        exp_alerts: []
+      - alertname: BrowserXTargetsMissing
+        eval_time: 20m
+        exp_alerts: []
+      - alertname: BrowserXMetricsMissing
+        eval_time: 20m
+        exp_alerts:
+          - exp_labels:
+              severity: "ticket"
+              job: "browserx"
+              instance: "w1"
+            exp_annotations:
+              summary: "Scrape succeeded without worker metrics"
+              runbook_url: "https://github.com/noxred-research/browserx/blob/main/docs/guides/operations.md#worker-alerts"
+              dashboard: "/d/browserx-workers"
+      - alertname: BrowserXAdmissionPressure
+        eval_time: 20m
+        exp_alerts: []
+      - alertname: BrowserXSnapshotsFailing
+        eval_time: 20m
+        exp_alerts: []
+      - alertname: BrowserXRecoveryLost
+        eval_time: 20m
+        exp_alerts: []
+      - alertname: BrowserXLaunchSlow
+        eval_time: 20m
+        exp_alerts: []
+
+  - name: Empty discovery
+    interval: 1m
+    alert_rule_test:
+      - alertname: BrowserXWorkerDown
+        eval_time: 20m
+        exp_alerts: []
+      - alertname: BrowserXTargetsMissing
+        eval_time: 20m
+        exp_alerts:
+          - exp_labels:
+              severity: "page"
+              job: "browserx"
+            exp_annotations:
+              summary: "No BrowserX scrape targets remain"
+              runbook_url: "https://github.com/noxred-research/browserx/blob/main/docs/guides/operations.md#worker-alerts"
+              dashboard: "/d/browserx-workers"
+      - alertname: BrowserXMetricsMissing
+        eval_time: 20m
+        exp_alerts: []
+      - alertname: BrowserXAdmissionPressure
+        eval_time: 20m
+        exp_alerts: []
+      - alertname: BrowserXSnapshotsFailing
+        eval_time: 20m
+        exp_alerts: []
+      - alertname: BrowserXRecoveryLost
+        eval_time: 20m
+        exp_alerts: []
+      - alertname: BrowserXLaunchSlow
+        eval_time: 20m
+        exp_alerts: []
+
+  - name: Quota, stale snapshots and a counter reset do not page
+    interval: 1m
+    input_series:
+      - series: 'up{job="browserx",instance="w1"}'
+        values: '1+0x25'
+      - series: 'browserx_queue_depth{job="browserx",instance="w1"}'
+        values: '1+0x25'
+      - series: 'browserx_admissions_total{job="browserx",instance="w1",result="quota"}'
+        values: '0+1x25'
+      - series: 'browserx_snapshots_total{job="browserx",instance="w1",result="stale"}'
+        values: '0+1x25'
+      - series: 'browserx_snapshots_total{job="browserx",instance="w1",result="failed"}'
+        values: '5+0x4 0+0x20'
+      - series: 'browserx_recoveries_total{job="browserx",instance="w1",outcome="fresh_process"}'
+        values: '0+1x25'
+      - series: 'browserx_launch_seconds_bucket{job="browserx",instance="w1",le="5"}'
+        values: '0+10x25'
+      - series: 'browserx_launch_seconds_bucket{job="browserx",instance="w1",le="+Inf"}'
+        values: '0+10x25'
+    alert_rule_test:
+      - alertname: BrowserXWorkerDown
+        eval_time: 20m
+        exp_alerts: []
+      - alertname: BrowserXTargetsMissing
+        eval_time: 20m
+        exp_alerts: []
+      - alertname: BrowserXMetricsMissing
+        eval_time: 20m
+        exp_alerts: []
+      - alertname: BrowserXAdmissionPressure
+        eval_time: 20m
+        exp_alerts: []
+      - alertname: BrowserXSnapshotsFailing
+        eval_time: 20m
+        exp_alerts: []
+      - alertname: BrowserXRecoveryLost
+        eval_time: 20m
+        exp_alerts: []
+      - alertname: BrowserXLaunchSlow
+        eval_time: 20m
+        exp_alerts: []
