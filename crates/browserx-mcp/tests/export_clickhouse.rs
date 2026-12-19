@@ -240,6 +240,43 @@ async fn migrations_are_idempotent_and_a_newer_schema_is_refused() {
     assert!(stats(ctx.audit.exporter().unwrap()).dropped >= 3);
 }
 
+// No container required: the loopback listener closes every connection.
+#[tokio::test]
+async fn a_disconnected_sink_cannot_change_local_audit_results() {
+    use browserx_mcp::audit::{summarize, verify};
+
+    let proxy = Proxy::bind().await;
+    proxy.set_down(true);
+    let dir = tempfile::tempdir().unwrap();
+    let extra = format!(
+        "{}buffer = 40\n",
+        section(dir.path(), proxy.port, "bx_down")
+    );
+    let ctx = start_ctx(config(dir.path(), "local", "ENG-L", &extra));
+    let path = ctx.audit.path();
+    write_entries(&ctx.audit, "offline", 100);
+    let before = summarize(path).unwrap();
+    assert_eq!(before.records, 100);
+    assert_eq!(before.phases.intent, 50);
+    assert_eq!(before.phases.result, 50);
+    assert_eq!(before.outcomes.refused, 50);
+
+    eventually("the failed export", Duration::from_secs(5), || async {
+        let s = stats(ctx.audit.exporter().unwrap());
+        (s.state == "unreachable" && s.dropped > 0 && s.sent == 0).then_some(())
+    })
+    .await;
+    assert_eq!(summarize(path).unwrap(), before);
+    write_entries(&ctx.audit, "still-offline", 2);
+    ctx.shutdown().await;
+    let verified = verify(path).unwrap();
+    assert_eq!(verified.broken, None);
+    assert_eq!(verified.entries, 102);
+    let after = summarize(path).unwrap();
+    assert_eq!(after.records, 102);
+    assert_eq!(after.outcomes.refused, 51);
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn an_outage_never_slows_recording_drops_are_counted_and_export_resumes() {
     if !services::enabled("ClickHouse outage") {
