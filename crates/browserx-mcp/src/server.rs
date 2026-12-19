@@ -875,6 +875,36 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_name_value_record_in_call_arguments_is_logged_without_its_payload() {
+        const PAYLOAD: &str = "synthetic-pair-payload";
+        let (ctx, _dir) = ctx_from("[mcp]\ncapabilities = [\"sessions\"]\n");
+        let audit_path = ctx.cfg.audit.path.clone();
+        let server = Server::new(Arc::clone(&ctx));
+        let out = call_tool(
+            &server,
+            "release_session",
+            json!({
+                "session_id": "ses_00000000000000000000000000000001",
+                "confirm": false,
+                "headers": [
+                    {"name": "Authorization", "value": PAYLOAD},
+                    {"name": "Content-Type", "value": "text/html"}
+                ]
+            }),
+        )
+        .await;
+        assert_eq!(out["isError"], true);
+        assert!(!out.to_string().contains(PAYLOAD));
+        let report = crate::audit::verify(&audit_path).unwrap();
+        assert_eq!(report.broken, None);
+        assert!(report.entries >= 1);
+        let log = std::fs::read_to_string(&audit_path).unwrap();
+        assert!(!log.contains(PAYLOAD), "{log}");
+        assert!(log.contains("Authorization") && log.contains("text/html"));
+        assert!(log.contains("[redacted]"));
+    }
+
+    #[tokio::test]
     async fn the_engagement_window_refuses_browsing_outside_it() {
         let config = "[mcp]\ncapabilities = [\"browse\"]\n[browse]\nrequire_scope = false\n\
             [engagement]\nnot_before = \"2000-01-01T00:00:00Z\"\nnot_after = \"2000-01-02T00:00:00Z\"\n";

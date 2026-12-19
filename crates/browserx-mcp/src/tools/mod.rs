@@ -675,6 +675,50 @@ mod tests {
     }
 
     #[test]
+    fn name_value_records_with_a_sensitive_label_lose_their_payload_in_results_and_errors() {
+        const PAYLOAD: &str = "synthetic-pair-payload";
+        let (ctx, _dir) = ctx_from("");
+        let records = json!({"headers": [
+            {"name": "Authorization", "value": PAYLOAD},
+            {"name": "Set-Cookie", "value": {"session": PAYLOAD}},
+            {"name": "Content-Type", "value": "text/html"},
+            {"name": "password", "value": null}
+        ]});
+        let result = Output::json(records.clone()).into_result(&ctx, 4096, false);
+        let failure = error_result(
+            &ctx,
+            &ToolError::refused("nope").with_detail(records.clone()),
+            4096,
+        );
+        for (label, result, headers) in [
+            ("result", &result, &result["structuredContent"]["headers"]),
+            (
+                "error",
+                &failure,
+                &failure["structuredContent"]["error"]["detail"]["headers"],
+            ),
+        ] {
+            let text = result["content"][0]["text"].as_str().unwrap();
+            assert!(!text.contains(PAYLOAD), "{label}: {text}");
+            assert!(!result["structuredContent"].to_string().contains(PAYLOAD));
+            assert_eq!(
+                headers[0],
+                json!({"name": "Authorization", "value": "[redacted]"})
+            );
+            assert_eq!(
+                headers[1],
+                json!({"name": "Set-Cookie", "value": "[redacted]"})
+            );
+            assert_eq!(headers[2], records["headers"][2], "{label}");
+            assert_eq!(headers[3], records["headers"][3], "{label}");
+        }
+        // Page-derived metadata that rides in the JSON part is covered too.
+        let page = Output::page(&records, "https://app.example.test", "body")
+            .into_result(&ctx, 4096, false);
+        assert!(!page.to_string().contains(PAYLOAD));
+    }
+
+    #[test]
     fn pixels_of_a_page_count_as_untrusted_input_like_its_text() {
         let meta = json!({"session_id": "ses_1"});
         assert!(Output::image(&meta, "image/png", "AAAA").has_untrusted());

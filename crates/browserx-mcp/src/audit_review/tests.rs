@@ -186,3 +186,145 @@ fn report_boundary_and_broken_inputs_still_fail_visibly() {
     std::fs::write(&log, text.replacen("\"refused\"", "\"ok\"", 1)).unwrap();
     assert_eq!(render(&log, false, false).unwrap_err(), UNVERIFIED);
 }
+
+const SENTINEL: &str = "private-sentinel-7f3a";
+
+/// A native log with the sentinel in every free-text field a record has.
+fn sentinel_log(dir: &std::path::Path) -> std::path::PathBuf {
+    use crate::audit::{Audit, Caller, Context, Entry, Phase};
+    use crate::redact::Redactor;
+
+    let path = dir.join("audit.jsonl");
+    let context = Context {
+        engagement: Some(format!("{SENTINEL}-engagement")),
+        operator: Some(format!("{SENTINEL}-operator")),
+        authorization_note: Some(format!("{SENTINEL}-note")),
+        manifest_digest: Some(format!("{SENTINEL}-manifest")),
+        grant_digest: Some(format!("{SENTINEL}-grant")),
+    };
+    let caller = Caller {
+        transport: "http",
+        client_name: Some(format!("{SENTINEL}-client")),
+        remote: Some(format!("{SENTINEL}-remote")),
+        principal: Some(format!("{SENTINEL}-principal")),
+    };
+    let audit = Audit::open(&path, context, Redactor::default()).unwrap();
+    let arguments = serde_json::json!({
+        format!("{SENTINEL}-key"): format!("{SENTINEL}-value"),
+        "list": [format!("{SENTINEL}-item")],
+    });
+    let extra = serde_json::json!({format!("{SENTINEL}-extra"): format!("{SENTINEL}-extra-value")});
+    let tool = format!("{SENTINEL}-tool");
+    let detail = format!("{SENTINEL}-detail");
+    let unknown_outcome = format!("{SENTINEL}-outcome");
+    for (phase, outcome) in [
+        (Phase::Intent, "intent"),
+        (Phase::Result, "ok"),
+        (Phase::Result, "error"),
+        (Phase::Result, unknown_outcome.as_str()),
+    ] {
+        audit
+            .record(&Entry {
+                phase,
+                caller: &caller,
+                tool: &tool,
+                arguments: &arguments,
+                outcome,
+                detail: Some(&detail),
+                duration_ms: Some(1),
+                extra: Some(&extra),
+            })
+            .unwrap();
+    }
+    path
+}
+
+#[test]
+fn a_sentinel_in_every_free_text_field_never_reaches_the_review() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = sentinel_log(dir.path());
+    assert!(
+        std::fs::read_to_string(&log)
+            .unwrap()
+            .matches(SENTINEL)
+            .count()
+            > 20
+    );
+
+    let text = render(&log, false, false).unwrap();
+    let json = render(&log, false, true).unwrap();
+    assert!(text.starts_with("Product: browser\nRecords: 4\n"), "{text}");
+    assert!(json.contains("\"records\":4,"), "{json}");
+    assert!(
+        json.contains("\"ok\":1,\"error\":1,\"refused\":0,\"other\":2"),
+        "{json}"
+    );
+    for output in [&text, &json] {
+        assert!(!output.contains(SENTINEL), "{output}");
+    }
+
+    // Failures name neither the path nor the content.
+    let named = dir.path().join(format!("{SENTINEL}-missing.jsonl"));
+    assert_eq!(render(&named, false, false).unwrap_err(), UNVERIFIED);
+    let edited = std::fs::read_to_string(&log).unwrap().replacen(
+        "\"outcome\":\"ok\"",
+        "\"outcome\":\"error\"",
+        1,
+    );
+    std::fs::write(&log, edited).unwrap();
+    let error = render(&log, false, false).unwrap_err();
+    assert_eq!(error, UNVERIFIED);
+    assert!(!error.contains(SENTINEL));
+}
+
+#[test]
+fn an_empty_native_log_is_reviewed_as_zero_records_not_as_success() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("audit.jsonl");
+    std::fs::write(&path, b"").unwrap();
+    let text = render(&path, false, false).unwrap();
+    assert!(
+        text.starts_with("Product: browser\nRecords: 0\nBytes: 0\n"),
+        "{text}"
+    );
+    assert!(text.contains("does not establish workload success"));
+    assert!(
+        render(&path, false, true)
+            .unwrap()
+            .contains("\"records\":0,\"bytes\":0,")
+    );
+    assert_eq!(
+        render(&dir.path().join("missing.jsonl"), false, false).unwrap_err(),
+        UNVERIFIED
+    );
+}
+
+#[test]
+fn successive_reviews_do_not_share_state() {
+    let dir = tempfile::tempdir().unwrap();
+    let first_dir = dir.path().join("first");
+    let second_dir = dir.path().join("second");
+    std::fs::create_dir(&first_dir).unwrap();
+    std::fs::create_dir(&second_dir).unwrap();
+    let first = native_log(&first_dir);
+    let second = sentinel_log(&second_dir);
+
+    let before = render(&first, false, true).unwrap();
+    let other = render(&second, false, true).unwrap();
+    assert_ne!(before, other);
+    assert!(other.contains("\"records\":4,"), "{other}");
+    // A refused input in between changes nothing about the next review.
+    assert!(render(&dir.path().join("missing.jsonl"), false, true).is_err());
+    assert_eq!(render(&first, false, true).unwrap(), before);
+    assert!(before.contains("\"records\":2,"), "{before}");
+
+    // A report read between two logs leaves no trace either.
+    let report = dir.path().join("review.json");
+    std::fs::write(&report, SAMPLE).unwrap();
+    assert!(
+        render(&report, true, true)
+            .unwrap()
+            .contains("\"records\":10,")
+    );
+    assert_eq!(render(&second, false, true).unwrap(), other);
+}

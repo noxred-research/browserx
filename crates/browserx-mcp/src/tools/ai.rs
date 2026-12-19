@@ -14,6 +14,7 @@ use crate::ctx::Ctx;
 use crate::error::{ToolError, ToolResult};
 use crate::explain;
 use crate::llm::{Llm, LlmError, SYSTEM_RULES};
+use crate::redact::Redactor;
 use crate::safety::{new_nonce, wrap_untrusted};
 use crate::schema;
 
@@ -287,6 +288,15 @@ pub(super) async fn extract_data(
     ))
 }
 
+/// The user message of `diagnose`: the findings, redacted, so a structured name/value record
+/// with a sensitive label reaches the endpoint without its payload.
+fn diagnosis_prompt(redactor: &Redactor, findings: &Value) -> String {
+    format!(
+        "Explain these deterministic findings about a browser pool to an operator. Do not add facts that are not in the findings.\n{}",
+        redactor.redacted(findings)
+    )
+}
+
 /// A plain narrative of the findings, used when no model narrates.
 pub(crate) fn deterministic_narrative(report: &Value, session: Option<&Value>) -> String {
     let verdict = report["verdict"].as_str().unwrap_or("unknown");
@@ -338,10 +348,7 @@ pub(super) async fn diagnose(ctx: &Arc<Ctx>, args: &Args) -> ToolResult {
         "required": ["narrative", "priorities"],
         "additionalProperties": false
     });
-    let prompt = format!(
-        "Explain these deterministic findings about a browser pool to an operator. Do not add facts that are not in the findings.\n{}",
-        ctx.redactor.redacted(&findings)
-    );
+    let prompt = diagnosis_prompt(&ctx.redactor, &findings);
     let answer = llm
         .complete_json("pool_diagnosis", SYSTEM_RULES, &prompt, &schema, true)
         .await;
@@ -404,6 +411,36 @@ mod tests {
         assert_eq!(data["colors"], json!(["red", "blue"]));
         assert_eq!(data["warranty"], json!(24));
         assert_eq!(missing, vec!["sku".to_owned()]);
+    }
+
+    #[tokio::test]
+    async fn a_sensitive_name_value_record_reaches_the_model_endpoint_without_its_payload() {
+        const PAYLOAD: &str = "synthetic-pair-payload";
+        let (url, seen) =
+            crate::testing::mock_completions(200, r#"{"narrative":"ok","priorities":[]}"#).await;
+        let (ctx, _dir) =
+            crate::testing::ctx_from(&format!("[ai]\nbase_url = \"{url}\"\nmodel = \"m\"\n"));
+        let findings = json!({"assessment": {"checks": [
+            {"name": "Authorization", "value": PAYLOAD},
+            {"name": "Content-Type", "value": "text/html"},
+            {"name": "password", "value": true}
+        ]}, "session": null});
+        let prompt = diagnosis_prompt(&ctx.redactor, &findings);
+        let schema = json!({"type": "object", "properties": {
+            "narrative": {"type": "string"}, "priorities": {"type": "array"}
+        }, "required": ["narrative", "priorities"], "additionalProperties": false});
+        llm(&ctx)
+            .unwrap()
+            .complete_json("pool_diagnosis", SYSTEM_RULES, &prompt, &schema, true)
+            .await
+            .unwrap();
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen.len(), 1);
+        let request = seen[0].body.to_string();
+        assert!(!request.contains(PAYLOAD), "{request}");
+        assert!(request.contains("Authorization") && request.contains("text/html"));
+        assert!(request.contains("[redacted]"));
+        assert!(findings.to_string().contains(PAYLOAD), "source unchanged");
     }
 
     #[test]

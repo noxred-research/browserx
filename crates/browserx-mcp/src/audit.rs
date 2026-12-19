@@ -604,6 +604,8 @@ fn summarize_within(path: &Path, max_bytes: u64) -> Result<Summary, SummaryError
 }
 
 #[cfg(test)]
+mod pair_tests;
+#[cfg(test)]
 mod summary_tests;
 
 #[cfg(test)]
