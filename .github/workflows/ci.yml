@@ -208,6 +208,16 @@ jobs:
         run: python3 ci/check-docs-links.py
       - name: Container images pinned by digest
         run: python3 ci/check-image-pins.py
+      - name: Validate monitoring configuration and alert behavior
+        run: |
+          promtool() {
+            docker run --rm --network none --read-only --tmpfs /tmp:size=128m,mode=1777 \
+              --user "$(id -u):$(id -g)" \
+              -v "$PWD/deploy/monitoring:/rules:ro" -w /rules --entrypoint /bin/promtool \
+              docker.io/prom/prometheus:v3.8.0@sha256:d936808bdea528155c0154a922cd42fd75716b8bb7ba302641350f9f3eaeba09 "$@"
+          }
+          promtool check config prometheus.example.yml
+          promtool test rules prometheus-rules.test.yml
       - name: Install gitleaks (pinned release, sha256-verified)
         run: |
           archive="$RUNNER_TEMP/gitleaks.tar.gz"
