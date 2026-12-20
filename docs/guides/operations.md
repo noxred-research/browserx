@@ -253,7 +253,9 @@ Two concurrent sessions establish a lower bound only, not a recommended pool siz
 
 ## Running the real-browser tests in CI
 
-The default CI job runs the test suite without a browser: tests that need Chromium detect it (`BROWSERX_CHROMIUM_PATH`, then `PATH`) and skip with a printed note. The `browser` job in the CI workflow runs them for real. It is opt-in: run the workflow manually (workflow dispatch) with `run_browser_tests` enabled and `chromium_path` set to the absolute path of a Chromium executable that exists on the runner host. The job fails if the path is not an executable and if any browser test would still skip.
+Pull request and push jobs discover Chromium via `BROWSERX_CHROMIUM_PATH`, then `PATH`. Tests can skip when neither provides a browser. The nightly `unit` job instead verifies a pinned Linux x86-64 Chrome for Testing archive before unpacking it in a temporary directory. The runner needs `curl`, `sha256sum`, `unzip` and Chrome's runtime libraries. Download or checksum failures, a missing executable and browser skips fail the nightly gate. The job removes the temporary directory on exit.
+
+For another build, dispatch the workflow with `run_browser_tests` enabled and `chromium_path` set to the absolute executable path on the runner. The manual `browser` job uses the same no-skip check.
 
 ## Troubleshooting
 

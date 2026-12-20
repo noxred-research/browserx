@@ -16,9 +16,8 @@ name: ci
 #
 # The `backends` job is opt-in too (workflow_dispatch with `run_backend_tests`): it starts
 # throwaway service containers with podman, so the runner needs podman and image pulls.
-# The `browser` job is opt-in (workflow_dispatch with `run_browser_tests`): the runner hosts
-# do not ship a browser for the job user, so the default `unit` job runs the real-browser
-# tests in their skip mode. See docs/guides/operations.md and CONTRIBUTING.md.
+# Nightly `unit` requires a checksum-pinned Chrome for Testing. Pull requests do not
+# download a browser. The `browser` job remains available for manual runner builds.
 
 on:
   push:
@@ -230,8 +229,8 @@ jobs:
         run: gitleaks dir . --config .gitleaks.toml --redact
 
   unit:
-    # Real-browser tests detect a Chromium executable (BROWSERX_CHROMIUM_PATH, then PATH) and
-    # skip with a printed note when there is none; the `browser` job runs them for real.
+    # Use the existing required job on schedule so a missing browser fails the gate
+    # without compiling and running the workspace twice.
     runs-on: [self-hosted, noxred]
     timeout-minutes: 60
     needs: authorize
@@ -247,7 +246,20 @@ jobs:
           toolchain: "1.99.0"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Unit and integration tests
+        if: github.event_name != 'schedule'
         run: cargo test --workspace --locked --no-fail-fast
+      - name: Nightly unit and integration tests with pinned Chromium
+        if: github.event_name == 'schedule'
+        run: |
+          set -euo pipefail
+          browser_dir=$(mktemp -d "$RUNNER_TEMP/browser.XXXXXXXX")
+          trap 'rm -rf "$browser_dir"' EXIT
+          version=155.0.8059.84
+          digest=cf0f049892dea22e6a6db26d47ed0d7776b7158edcbec4634086633df8bafcbc
+          curl -fsSL --retry 3 --max-time 180 -o "$browser_dir/chrome.zip" \
+            "https://storage.googleapis.com/chrome-for-testing-public/$version/linux64/chrome-linux64.zip"
+          (cd "$browser_dir" && echo "$digest  chrome.zip" | sha256sum -c - && unzip -q chrome.zip)
+          ci/run-browser-tests.sh "$browser_dir/chrome-linux64/chrome"
 
   browser:
     # Opt-in: run the workflow manually with `run_browser_tests` and the absolute path of a
