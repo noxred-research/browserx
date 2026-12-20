@@ -21,6 +21,7 @@ use crate::auth::Authenticator;
 use crate::config::Config;
 use crate::listener::serve_http;
 use crate::ops::ops_router;
+use crate::tls::TlsServer;
 
 /// How long open requests get to finish after a shutdown signal.
 const GRACEFUL_WINDOW: Duration = Duration::from_secs(15);
@@ -173,13 +174,25 @@ pub async fn build(cfg: &Config) -> Result<(Pool, AppState)> {
     Ok((pool, state))
 }
 
-/// Serves the API and operations listeners until `shutdown` resolves, then
+/// Serves the API and operations listeners over plaintext HTTP until `shutdown` resolves, then
 /// drains: stops admission, closes relays, finishes open requests, and stops
 /// every browser with confirmation.
 pub async fn serve(
     state: AppState,
     api: TcpListener,
     ops: TcpListener,
+    shutdown: impl Future<Output = ()> + Send + 'static,
+) -> Result<()> {
+    serve_tls(state, api, ops, None, shutdown).await
+}
+
+/// Like [`serve`], with the API listener speaking TLS when `tls` is set. The operations
+/// listener stays plaintext.
+pub async fn serve_tls(
+    state: AppState,
+    api: TcpListener,
+    ops: TcpListener,
+    tls: Option<TlsServer>,
     shutdown: impl Future<Output = ()> + Send + 'static,
 ) -> Result<()> {
     let api_stop = CancellationToken::new();
@@ -190,6 +203,7 @@ pub async fn serve(
         api_router(state.clone()),
         limits.header_read_timeout,
         limits.max_connections,
+        tls,
         api_stop.clone(),
     ));
     let mut ops_task = tokio::spawn(serve_http(
@@ -197,6 +211,7 @@ pub async fn serve(
         ops_router(state.clone()),
         limits.header_read_timeout,
         limits.ops_max_connections,
+        None,
         ops_stop.clone(),
     ));
 
@@ -244,6 +259,8 @@ fn task_error(
 /// Runs a server from configuration until `shutdown` resolves.
 pub async fn run(cfg: Config, shutdown: impl Future<Output = ()> + Send + 'static) -> Result<()> {
     crate::hardening::harden_process()?;
+    // Before any state is touched or a port bound: unusable TLS material stops the worker.
+    let tls = TlsServer::from_config(&cfg)?;
     let (pool, state) = build(&cfg).await?;
     let bind = |what: &'static str, addr: std::net::SocketAddr| async move {
         TcpListener::bind(addr)
@@ -252,25 +269,37 @@ pub async fn run(cfg: Config, shutdown: impl Future<Output = ()> + Send + 'stati
     };
     let api = bind("listen", cfg.listen_addr()?).await?;
     let ops = bind("ops_listen", cfg.ops_addr()?).await?;
-    for (what, addr) in [("api", api.local_addr()), ("ops", ops.local_addr())] {
+    for (what, addr, terminated) in [
+        ("api", api.local_addr(), tls.is_some()),
+        ("ops", ops.local_addr(), false),
+    ] {
         if let Ok(addr) = addr
             && !addr.ip().is_loopback()
         {
-            tracing::warn!(
-                listener = what,
-                %addr,
-                "listening on a non-loopback address: terminate TLS and restrict access in front of BrowserX"
-            );
+            if terminated {
+                tracing::warn!(
+                    listener = what,
+                    %addr,
+                    "listening on a non-loopback address: restrict access in front of BrowserX"
+                );
+            } else {
+                tracing::warn!(
+                    listener = what,
+                    %addr,
+                    "listening on a non-loopback address: terminate TLS and restrict access in front of BrowserX"
+                );
+            }
         }
     }
     pool.start().await?;
     tracing::info!(
         api = %cfg.server.listen,
         ops = %cfg.server.ops_listen,
+        tls = tls.is_some(),
         worker = %pool.worker_id(),
         "browserx is serving"
     );
-    serve(state, api, ops, shutdown).await
+    serve_tls(state, api, ops, tls, shutdown).await
 }
 
 /// Resolves on SIGINT or SIGTERM.

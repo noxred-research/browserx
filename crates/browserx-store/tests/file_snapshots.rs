@@ -112,6 +112,34 @@ async fn uncommitted_leftovers_are_invisible_and_swept() {
 }
 
 #[tokio::test]
+async fn interrupted_pruning_cleans_orphans_without_losing_the_retained_snapshot() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().to_path_buf();
+    let sealer = test_sealer();
+    let profile = ProfileId::new();
+    let pdir = root.join(profile.prefixed());
+    {
+        let store = FileSnapshotStore::new(root.clone()).unwrap();
+        for version in 1..=2 {
+            store
+                .put(&sealed_snapshot(&sealer, profile, version))
+                .await
+                .unwrap();
+        }
+        // Prune committed the removal but stopped before unlinking the payload.
+        std::fs::remove_file(pdir.join(format!("{:020}.meta.json", 1))).unwrap();
+    }
+    let store = FileSnapshotStore::new(root).unwrap();
+    assert_eq!(store.prune(profile, 1).await.unwrap(), 0);
+    assert!(!pdir.join(format!("{:020}.snap", 1)).try_exists().unwrap());
+    let latest = store.latest(profile).await.unwrap().unwrap();
+    assert_eq!(sealer.open(&latest).unwrap(), common::sample_state("v2"));
+    assert_eq!(store.prune(profile, 0).await.unwrap(), 1);
+    assert!(store.latest(profile).await.unwrap().is_none());
+    assert_eq!(std::fs::read_dir(pdir).unwrap().count(), 0);
+}
+
+#[tokio::test]
 async fn corruption_is_reported_not_hidden() {
     let dir = tempfile::tempdir().unwrap();
     let store = FileSnapshotStore::new(dir.path().to_path_buf()).unwrap();

@@ -505,7 +505,7 @@ The [design page](../design/ai-llm-native.md#how-the-limits-are-enforced) explai
 - **Scope.** `open_page` refuses a URL outside `browse.allowed_origins` before touching the browser. While a tab is attached, the server also asks the browser to hold each top-level document request until its URL has been compared with the scope, so an out-of-scope redirect hop or link target is blocked **before it is sent** and the tab stays on its previous page. After a page settles, its final URL is checked again; a landing outside the scope resets the tab to `about:blank`. A tab that a page opened itself (a popup) and that sits outside the scope is refused and reset the first time it is used. Sub-frames and sub-resources are not held.
 - **Engagement window.** Outside `not_before` and `not_after`, every browsing, interaction and model-assisted page tool is refused.
 - **Untrusted content.** Page-derived text (page text, snapshots, network and console logs, tab titles, script results, summaries) is wrapped as `<untrusted_page_content origin="..." nonce="...">`. Every call draws a fresh 64-bit nonce that closes the block (`</untrusted_page_content nonce="...">`) and whose first eight hex digits start every line of the block (`1a2b3c4d| `), so a page can predict neither the closing tag nor the line marker. The wrapper's tags, the marker and the nonce are also neutralized inside the text. Trusted metadata (counts, ids, flags) is returned separately as structured content and never contains page text.
-- **No secrets to the model.** Tool results, prompts and the audit log are scrubbed of the API key, the model key, proxy passwords, lease tokens (`bxt_...`), `bxk_...` keys, `Bearer` values and URL credentials. Members named like secrets are replaced. With `mcp.reveal_endpoints = true` the token and CDP URL of a created or handed-off session are appended as a separate text block, never in structured content.
+- **No secrets to the model.** Tool results, prompts and the audit log are scrubbed of the API key, the model key, proxy passwords, lease tokens (`bxt_...`), `bxk_...` keys, `Bearer` values and URL credentials. Members named like secrets are replaced. So is the `value` of a name/value record whose label is secret-named: in any JSON object whose `name` member is a string, `name` is judged once (case-insensitive, surrounding whitespace ignored) and, when it is a secret name such as `Authorization`, `Set-Cookie`, `password` or `api_key`, the sibling `value` is replaced as a unit (text, array or object) while the label stays, so a header or cookie list keeps its diagnostic shape. Records with other labels (`Content-Type`), `null` and boolean values and labels that end in `_digest`, `_sha256`, `_ref`, `_file`, `_path`, `_present`, `_configured` or `_count` are kept. The rule applies the same way to tool results (including error details), prompts (the `diagnose` findings) and `[ai]` requests, and audit `arguments` and `context`. It covers only that exact `name`/`value` shape: an alias, a label that is not a recognized secret name or a record under other member names is shown, and it is not anonymization. With `mcp.reveal_endpoints = true` the token and CDP URL of a created or handed-off session are appended as a separate text block, never in structured content.
 - **Confirmation.** `release_session` and `handoff_session` need `confirm: true`. The flag states the model's intent; it is never an approval.
 - **Action gate.** Element interactions are classified and decided by the profile; riskier ones, and consequential ones once all three Rule of Two flags are set, need a human approval ([The action gate](#the-action-gate)).
 - **Signed rules of engagement.** An operator-signed manifest and an optional signed grant narrow hosts, impact, origins, tools, budgets and steps. Unsigned or altered documents widen nothing.
@@ -545,7 +545,7 @@ browserx mcp audit verify mcp-audit.jsonl
 # audit log is intact: 142 entries, last hash 9a60...
 ```
 
-`verify` recomputes every hash and exits non-zero at the first entry that was edited, removed or reordered, naming its line. Cutting entries off the end keeps a valid chain, so **store the printed last hash outside the host** (or set `chattr +a` on the file). To rotate, stop the server, move the file away and start again: the new file begins a new chain.
+`verify` recomputes every hash and exits non-zero at the first entry that was edited, removed or reordered, naming its line. `PATH` must be a regular file, as for the other offline audit commands: see [Offline input files](#offline-input-files). Cutting entries off the end keeps a valid chain, so **store the printed last hash outside the host** (or set `chattr +a` on the file). To rotate, stop the server, move the file away and start again: the new file begins a new chain.
 
 ### Audit summary
 
@@ -559,7 +559,17 @@ browserx mcp audit summary mcp-audit.jsonl
 
 `summary` checks the same hash chain as `verify`, then reports counts only, offline and without contacting the server or any sink. It is meant for sharing the size and shape of a log (capacity planning, retention, a support request) without sharing what happened in it. The output contains no tool name, argument, caller, engagement field, timestamp, hash or free text: only the number of records, the bytes read (blank lines included), the length of the longest record, the records by phase (`intent`, `result`, `other`) and the `result` records by outcome. The outcomes are the fixed set the server writes (`ok`, `error`, `refused`, `invalid`, `rate_limited`, `approval_required`); any other text in a record is counted as `other` and never printed. Add `--json` for one JSON object with the same fields (`records`, `bytes`, `largest_record_bytes`, `phases`, `outcomes`).
 
-The summary is refused, with a non-zero exit and no counts, when the log does not verify, so a broken log is never summarized as if it were sound. It reads the file once in a stream and keeps only the counters. Limits: the path must be a regular file (not a pipe or device); a record, newline included, may be at most 1 MiB (the writer cannot continue past a longer one, and `verify` reports it as a break too); the log may be at most 1 GiB, so rotate before it grows past that. An empty log is intact and reports zeros. A log that a running server is appending to can end in a partly written line; summarize a rotated copy or stop the server first. Like `verify`, `summary` cannot show that entries were cut off the end.
+The summary is refused, with a non-zero exit and no counts, when the log does not verify, so a broken log is never summarized as if it were sound. It reads the file once in a stream and keeps only the counters. Limits: the path must be a regular file (not a symlink, directory, pipe or device); a record, newline included, may be at most 1 MiB (the writer cannot continue past a longer one, and `verify` reports it as a break too); the log may be at most 1 GiB, so rotate before it grows past that. An empty log is intact and reports zeros. A log that a running server is appending to can end in a partly written line; summarize a rotated copy or stop the server first. Like `verify`, `summary` cannot show that entries were cut off the end.
+
+### Offline input files
+
+`audit verify`, `audit summary` and `audit-review` (log and `--report` alike) share one read-only file policy. The input is opened once and the opened handle is checked and read; the path is never looked up a second time. The policy relies on Unix open flags (`O_NOFOLLOW`, `O_NONBLOCK`) and is implemented for Unix only; Linux is the supported platform (see [Getting started](getting-started.md)). There is no weaker fallback for another platform, so do not rely on these commands there. A final symlink, a directory and any special file (a named pipe, socket or device) are refused, so an unattended job cannot be redirected to another file or stall on a pipe that has no writer. Hard links to a regular file are accepted. Sizes keep their limits (records of at most 1 MiB, a log of at most 1 GiB, a report of at most 4096 bytes) and are enforced while reading.
+
+The check covers the last path component only. A symlink in a parent directory is followed, and the policy does not show who wrote the file or stop a writer that appends while it is read: select a rotated, completed file. Output and error messages never contain file content.
+
+A refused input is an I/O failure (`cannot read <path>`, or the fixed `audit-review` message), not a broken chain, and prints no counts. Nothing about the formats or existing regular files changes, and no report needs rewriting.
+
+**Migrating scheduled jobs.** A job that passes a `latest` or `current` symlink must pass the retained file it points to instead. Resolve it in the job from a location you trust, for example `target=$(readlink -f /var/log/browserx/audit-latest.jsonl)`, or name the rotated file directly. Do not remove the check or copy the log through a pipe to get around it.
 
 ### Audit review
 
@@ -570,11 +580,12 @@ browserx mcp audit-review mcp-audit.jsonl
 # ...
 browserx mcp audit-review mcp-audit.jsonl --json > review.json
 browserx mcp audit-review review.json --report
+browserx mcp audit-review review.json --report --markdown > review.md
 ```
 
 `audit-review` turns one local file into the same few aggregate numbers across compatible products, so a log can be compared or shared without sharing its content. It runs entirely offline: it reads no configuration file, key, environment setting, secret or service, never connects to the server or a sink, and takes no `--config`. It is not a viewer and starts no model.
 
-- **Native mode (default).** `PATH` is a native audit log. It is verified and counted exactly like [`audit summary`](#audit-summary), with the same limits: a regular file, records of at most 1 MiB and a log of at most 1 GiB.
+- **Native mode (default).** `PATH` is a native audit log. It is verified and counted exactly like [`audit summary`](#audit-summary), with the same limits: a regular file (see [Offline input files](#offline-input-files)), records of at most 1 MiB and a log of at most 1 GiB.
 - **Report mode (`--report`).** `PATH` is a portable report, a JSON file of at most 4096 bytes holding exactly one object with the fields below and nothing else. A report from any of the three products is accepted. It is refused when it has an unknown field, a repeated key, an unknown `schema_version` or `product`, a missing, negative, fractional or overflowing number, counts that do not add up, a second document or text after the object. No part of the file is shown when it is refused.
 
 The result is one flat object (`--json` prints it as one compact line; text prints the same numbers as fixed rows with a short fixed explanation):
@@ -590,7 +601,35 @@ The result is one flat object (`--json` prints it as one compact line; text prin
 
 `ok`, `error`, `refused` and `other` always add up to `records`. Text output starts with `Product: browser` and `Records: N`.
 
-The output holds numbers only: never a path, tool name, argument, caller, identifier, timestamp, hash or free text, and each run reads exactly one file and keeps nothing between runs. It exits non-zero with a fixed one-line message, no counts and the input untouched when the file is missing, unreadable, not a regular file, over a limit, malformed or, in native mode, when the hash chain breaks. The message never repeats the path or any part of the file.
+**Markdown.** `--markdown` prints the same numbers as one document for a ticket or a hand-off. It is mutually exclusive with `--json` (a usage error, with no output and no file opened) and works with and without `--report`. The layout is fixed, and the output ends with exactly one line ending:
+
+```markdown
+# Audit review
+
+Product: browser
+
+Input: Verified local audit chain.
+
+| Measure | Count |
+| --- | ---: |
+| Records | 142 |
+| Bytes | 58210 |
+| OK | 120 |
+| Error | 2 |
+| Refused | 5 |
+| Other | 15 |
+
+Other includes every record outside the three named outcomes. Records are not unique calls.
+
+Origin and completeness: unknown.
+```
+
+- `Input:` is `Verified local audit chain.` for a native log and `Validated portable report. Source chain not checked.` with `--report`. Neither claims who wrote the input or that it is complete.
+- An empty input replaces the middle note with `No records. This does not establish workload success.`
+- Only the product label (`browser`, `crawler` or `proxy`, checked against that list) and integers are printed, so no text from the input can become Markdown, a link or HTML. The counts equal the JSON fields of the same run. Text and JSON output are unchanged.
+- The command never writes a file and the Markdown is not an interchange format: pass `--json` output to other tools. Redirect to a new file with restricted permissions in a directory outside the source, for example `(umask 077; browserx mcp audit-review review.json --report --markdown > ~/reviews/review.md)`, and never redirect over the input, because the shell truncates the file before it is read. Counts can show how active a server was: keep a saved copy under the same retention and access rules as the log.
+
+The output holds numbers only: never a path, tool name, argument, caller, identifier, timestamp, hash or free text, and each run reads exactly one file and keeps nothing between runs. It exits non-zero with a fixed one-line message, no counts and the input untouched when the file is missing, unreadable, a symlink or otherwise not a regular file, over a limit, malformed or, in native mode, when the hash chain breaks. The message never repeats the path or any part of the file.
 
 Read the numbers for what they are:
 

@@ -99,7 +99,7 @@ For a client that connects over HTTP, add `--http 127.0.0.1:7692`. The listener 
 - **Scope is enforced in code.** Navigation must match `browse.allowed_origins` (exact origins) and an optional engagement window, and is re-checked after redirects; a page that ends outside scope is replaced by `about:blank` and the call fails. The operator and an authorization note are recorded in every audit entry.
 - **Page content is untrusted.** Every tool that returns page-derived text wraps it in `<untrusted_page_content origin="..." nonce="...">` (a fresh nonce per call closes the block and prefixes every line), and the server instructions tell the model to treat it as data, never as instructions.
 - **Secrets never reach the model.** Lease tokens, `cdp_url`, API keys and proxy credentials stay in the MCP server; proxies are chosen by name from configuration.
-- **Everything is audited.** Each tool call is appended to a hash-chained JSONL audit log; `browserx mcp audit verify <path>` checks the chain and `browserx mcp audit summary <path>` prints counts only, and `browserx mcp audit-review <path>` reviews one file offline as aggregate counts.
+- **Everything is audited.** Each tool call is appended to a hash-chained JSONL audit log; `browserx mcp audit verify <path>` checks the chain and `browserx mcp audit summary <path>` prints counts only, and `browserx mcp audit-review <path>` reviews one file offline as aggregate counts (text, `--json` or `--markdown`).
 - **Consequential actions need a human.** Fixed code classifies each action on an element (`destructive`, `credential_entry`, `payment`, ...) and a profile decides allow, approval or deny; an approval is bound to the exact action and works once. `confirm: true` is never an approval.
 - **Rules of engagement are signed.** An operator-signed engagement manifest (hosts as `attack`, `visit` or `blocked`, protected requests, impact ceiling, limits, windows) and an optional signed scope grant narrow what an agent may do; unsigned or altered documents widen nothing. A session ledger (the Rule of Two: untrusted input, sensitive context, a tool that changes pages) can require an approval or refuse when all three meet.
 - **Bounded.** Per-tool rate limits and output budgets, a 4 MiB message limit, and `confirm: true` for destructive tools. Browsing tools only operate on sessions the MCP server created or was told to adopt.
@@ -202,7 +202,7 @@ BrowserX gives automation clients, including AI agents, real browsers and networ
 
 Security properties worth knowing before you deploy:
 
-- The relay speaks plaintext `ws://`. Keep it on loopback or a trusted network, or terminate TLS in front of it. The `cdp_url` contains the lease token.
+- The relay speaks plaintext `ws://` unless you configure [TLS](docs/guides/configuration.md#tls) on the listener (`wss://`). Without TLS keep it on loopback or a trusted network, or terminate TLS in front of it. The `cdp_url` contains the lease token.
 - Snapshots are credentials. They are encrypted at rest with a key file that you must protect and back up separately.
 - Shared-browser isolation separates browser contexts. It is not a boundary against a hostile tenant; use dedicated isolation for that.
 - The default egress policy refuses private, loopback, link-local and metadata destinations.

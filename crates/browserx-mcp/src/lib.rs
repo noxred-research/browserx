@@ -46,6 +46,7 @@ pub mod ledger;
 mod llm;
 pub mod manifest;
 mod metrics;
+mod offline_file;
 mod prompts;
 pub mod protocol;
 mod redact;

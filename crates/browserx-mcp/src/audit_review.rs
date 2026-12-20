@@ -2,7 +2,6 @@
 //! validating its fields does not establish who produced it or whether the log was complete.
 
 use serde::{Deserialize, Serialize};
-use std::fs::File;
 use std::io::Read;
 use std::path::Path;
 
@@ -23,6 +22,14 @@ struct Report<'a> {
     other: u64,
 }
 
+/// How a review is printed. Text is the default; JSON is the only machine-readable exchange.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Format {
+    Text,
+    Json,
+    Markdown,
+}
+
 impl Report<'_> {
     fn validate(&self) -> Result<(), &'static str> {
         let total = [self.ok, self.error, self.refused, self.other]
@@ -39,15 +46,41 @@ impl Report<'_> {
         Ok(())
     }
 
-    fn explain(&self) -> String {
-        let note = if self.records == 0 {
+    fn note(&self) -> &'static str {
+        if self.records == 0 {
             "No records. This does not establish workload success."
         } else {
             "Other includes every record outside the three named outcomes. Records are not unique calls."
-        };
+        }
+    }
+
+    fn explain(&self) -> String {
         format!(
-            "Product: {}\nRecords: {}\nBytes: {}\nOK: {}\nError: {}\nRefused: {}\nOther: {}\n{note}\nOrigin and completeness: unknown.",
-            self.product, self.records, self.bytes, self.ok, self.error, self.refused, self.other
+            "Product: {}\nRecords: {}\nBytes: {}\nOK: {}\nError: {}\nRefused: {}\nOther: {}\n{}\nOrigin and completeness: unknown.",
+            self.product,
+            self.records,
+            self.bytes,
+            self.ok,
+            self.error,
+            self.refused,
+            self.other,
+            self.note()
+        )
+    }
+
+    /// A Markdown document without its final line ending. Only the validated product label and
+    /// integers appear; nothing from the input is interpreted as Markdown.
+    fn markdown(&self, basis: &str) -> String {
+        format!(
+            "# Audit review\n\nProduct: {}\n\nInput: {basis}\n\n| Measure | Count |\n| --- | ---: |\n| Records | {} |\n| Bytes | {} |\n| OK | {} |\n| Error | {} |\n| Refused | {} |\n| Other | {} |\n\n{}\n\nOrigin and completeness: unknown.",
+            self.product,
+            self.records,
+            self.bytes,
+            self.ok,
+            self.error,
+            self.refused,
+            self.other,
+            self.note()
         )
     }
 }
@@ -85,15 +118,8 @@ fn decode(input: &[u8]) -> Result<Report<'_>, &'static str> {
 fn read_report<'a>(path: &Path, buffer: &'a mut [u8]) -> std::io::Result<&'a [u8]> {
     use std::io::ErrorKind::InvalidInput;
 
-    if !std::fs::metadata(path)?.is_file() {
-        return Err(InvalidInput.into());
-    }
-    let mut file = File::open(path)?;
-    let metadata = file.metadata()?;
-    if !metadata.is_file() {
-        return Err(InvalidInput.into());
-    }
-    let length = usize::try_from(metadata.len()).map_err(|_| InvalidInput)?;
+    let mut file = super::offline_file::open_regular(path)?;
+    let length = usize::try_from(file.metadata()?.len()).map_err(|_| InvalidInput)?;
     let bytes = buffer.get_mut(..length).ok_or(InvalidInput)?;
     file.read_exact(bytes)?;
     if file.read(&mut [0])? != 0 {
@@ -102,7 +128,7 @@ fn read_report<'a>(path: &Path, buffer: &'a mut [u8]) -> std::io::Result<&'a [u8
     Ok(bytes)
 }
 
-pub(super) fn render(path: &Path, report: bool, json: bool) -> Result<String, &'static str> {
+pub(super) fn render(path: &Path, report: bool, format: Format) -> Result<String, &'static str> {
     let mut buffer;
     let counts = if report {
         buffer = [0; MAX_REPORT_BYTES];
@@ -112,10 +138,16 @@ pub(super) fn render(path: &Path, report: bool, json: bool) -> Result<String, &'
     } else {
         native(path)?
     };
-    if json {
-        serde_json::to_string(&counts).map_err(|_| "cannot encode portable audit report")
-    } else {
-        Ok(counts.explain())
+    match format {
+        Format::Text => Ok(counts.explain()),
+        Format::Json => {
+            serde_json::to_string(&counts).map_err(|_| "cannot encode portable audit report")
+        }
+        Format::Markdown => Ok(counts.markdown(if report {
+            "Validated portable report. Source chain not checked."
+        } else {
+            "Verified local audit chain."
+        })),
     }
 }
 

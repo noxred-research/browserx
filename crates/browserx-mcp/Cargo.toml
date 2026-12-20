@@ -16,6 +16,7 @@ axum.workspace = true
 base64.workspace = true
 clap.workspace = true
 hex.workspace = true
+nix = { workspace = true, features = ["fs"] }
 reqwest.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -41,7 +42,6 @@ browserx-pool = { workspace = true, features = ["testing"] }
 browserx-runtime.workspace = true
 browserx-server.workspace = true
 browserx-store.workspace = true
-nix.workspace = true
 tempfile.workspace = true
 
 [features]

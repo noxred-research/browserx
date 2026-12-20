@@ -15,6 +15,8 @@ pub const DEFAULT_RELAY_CONNECTIONS_PER_SESSION: usize = 4;
 pub const DEFAULT_SCOPED_MESSAGE_BYTES: usize = 16 * 1024 * 1024;
 /// Default time a client has to send a complete request head.
 pub const DEFAULT_HEADER_READ_TIMEOUT: Duration = Duration::from_secs(10);
+/// Default time a client has to complete a TLS handshake.
+pub const DEFAULT_TLS_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 /// Default cap on open connections of the API listener.
 pub const DEFAULT_MAX_CONNECTIONS: usize = 1024;
 /// Default cap on open connections of the operations listener.

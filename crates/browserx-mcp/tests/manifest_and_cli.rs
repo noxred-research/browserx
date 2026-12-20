@@ -148,7 +148,14 @@ async fn audit_review_dispatches_before_any_configuration_and_fails_with_a_fixed
     let dir = tempfile::tempdir().unwrap();
     let missing = dir.path().join("sentinel-file-7c1e.jsonl");
     let path = missing.to_str().unwrap();
-    let variants: [&[&str]; 4] = [&[], &["--json"], &["--report"], &["--report", "--json"]];
+    let variants: [&[&str]; 6] = [
+        &[],
+        &["--json"],
+        &["--markdown"],
+        &["--report"],
+        &["--report", "--json"],
+        &["--report", "--markdown"],
+    ];
     for flags in variants {
         let mut args = vec!["audit-review", path];
         args.extend_from_slice(flags);
@@ -170,4 +177,10 @@ async fn audit_review_dispatches_before_any_configuration_and_fails_with_a_fixed
     argv.truncate(3);
     argv.push("--no-such-flag");
     assert!(Wrapper::try_parse_from(argv).is_err());
+    // One output format at a time, in either order.
+    for formats in [["--json", "--markdown"], ["--markdown", "--json"]] {
+        let mut argv = vec!["browserx-mcp", "audit-review", path];
+        argv.extend(formats);
+        assert!(Wrapper::try_parse_from(argv).is_err());
+    }
 }

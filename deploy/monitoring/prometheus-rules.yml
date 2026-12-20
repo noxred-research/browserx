@@ -1,0 +1,81 @@
+groups:
+  - name: browserx.workers
+    interval: 1m
+    rules:
+      - alert: BrowserXWorkerDown
+        expr: up{job="browserx"} == 0
+        for: 2m
+        labels:
+          severity: page
+        annotations:
+          summary: "Worker scrape failed"
+          runbook_url: "https://github.com/noxred-research/browserx/blob/main/docs/guides/operations.md#worker-alerts"
+          dashboard: "/d/browserx-workers"
+
+      - alert: BrowserXTargetsMissing
+        expr: absent(up{job="browserx"})
+        for: 5m
+        labels:
+          severity: page
+        annotations:
+          summary: "No BrowserX scrape targets remain"
+          runbook_url: "https://github.com/noxred-research/browserx/blob/main/docs/guides/operations.md#worker-alerts"
+          dashboard: "/d/browserx-workers"
+
+      - alert: BrowserXMetricsMissing
+        expr: (up{job="browserx"} == 1) unless browserx_queue_depth{job="browserx"}
+        for: 5m
+        labels:
+          severity: ticket
+        annotations:
+          summary: "Scrape succeeded without worker metrics"
+          runbook_url: "https://github.com/noxred-research/browserx/blob/main/docs/guides/operations.md#worker-alerts"
+          dashboard: "/d/browserx-workers"
+
+      - alert: BrowserXAdmissionPressure
+        expr: (browserx_queue_depth{job="browserx"} > 0) and (sum without (result) (increase(browserx_admissions_total{job="browserx",result=~"queue_full|timeout"}[5m])) > 0)
+        for: 10m
+        labels:
+          severity: page
+        annotations:
+          summary: "Admissions are backing up and timing out or overflowing"
+          runbook_url: "https://github.com/noxred-research/browserx/blob/main/docs/guides/operations.md#worker-alerts"
+          dashboard: "/d/browserx-workers"
+
+      - alert: BrowserXSnapshotsFailing
+        expr: sum without (result) (increase(browserx_snapshots_total{job="browserx",result="failed"}[5m])) > 0
+        for: 15m
+        labels:
+          severity: page
+        annotations:
+          summary: "Snapshot failures persist"
+          runbook_url: "https://github.com/noxred-research/browserx/blob/main/docs/guides/operations.md#worker-alerts"
+          dashboard: "/d/browserx-workers"
+
+      - alert: BrowserXRecoveryLost
+        expr: sum without (outcome) (increase(browserx_recoveries_total{job="browserx",outcome="lost"}[1h])) > 0
+        labels:
+          severity: ticket
+        annotations:
+          summary: "At least one session was lost during recovery"
+          runbook_url: "https://github.com/noxred-research/browserx/blob/main/docs/guides/operations.md#worker-alerts"
+          dashboard: "/d/browserx-workers"
+
+      - alert: BrowserXLaunchSlow
+        expr: histogram_quantile(0.95, rate(browserx_launch_seconds_bucket{job="browserx"}[10m])) > 5
+        for: 10m
+        labels:
+          severity: ticket
+        annotations:
+          summary: "Launch p95 exceeds five seconds"
+          runbook_url: "https://github.com/noxred-research/browserx/blob/main/docs/guides/operations.md#worker-alerts"
+          dashboard: "/d/browserx-workers"
+
+      - alert: BrowserXWatchdog
+        expr: vector(1)
+        labels:
+          severity: watchdog
+        annotations:
+          summary: "BrowserX alert pipeline heartbeat"
+          runbook_url: "https://github.com/noxred-research/browserx/blob/main/docs/guides/operations.md#worker-alerts"
+          dashboard: "/d/browserx-workers"

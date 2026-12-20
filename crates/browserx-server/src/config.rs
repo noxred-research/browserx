@@ -52,7 +52,18 @@ pub struct ServerSection {
     /// Address of the operations listener (health, readiness, metrics).
     pub ops_listen: String,
     /// Base URL clients use to reach `listen`; the `cdp_url` handed to clients is derived from it.
+    /// Defaults to the loopback listener address and port, with HTTPS when the worker
+    /// terminates TLS itself. With TLS configured here it must be an `https://` URL.
     pub public_base_url: String,
+    /// PEM certificate chain (leaf first) for the API listener. Set together with
+    /// `tls_key_file` to serve HTTPS and WSS from the worker; unset, the listener is plaintext.
+    /// The operations listener is never TLS.
+    pub tls_cert_file: Option<PathBuf>,
+    /// PEM private key for `tls_cert_file`: unencrypted, owned by the worker's user, mode 0600.
+    /// Keep it outside `storage.state_dir`.
+    pub tls_key_file: Option<PathBuf>,
+    /// Seconds a client has to complete the TLS handshake.
+    pub tls_handshake_timeout_secs: u64,
     /// Open relay connections one session may have.
     pub max_relay_connections_per_session: usize,
     /// Largest WebSocket message (bytes) on a shared-session relay.
@@ -70,7 +81,10 @@ impl Default for ServerSection {
         Self {
             listen: "127.0.0.1:7690".into(),
             ops_listen: "127.0.0.1:7691".into(),
-            public_base_url: "http://127.0.0.1:7690".into(),
+            public_base_url: String::new(),
+            tls_cert_file: None,
+            tls_key_file: None,
+            tls_handshake_timeout_secs: limits::DEFAULT_TLS_HANDSHAKE_TIMEOUT.as_secs(),
             max_relay_connections_per_session: limits::DEFAULT_RELAY_CONNECTIONS_PER_SESSION,
             scoped_relay_max_message_bytes: limits::DEFAULT_SCOPED_MESSAGE_BYTES,
             header_read_timeout_secs: limits::DEFAULT_HEADER_READ_TIMEOUT.as_secs(),
@@ -267,14 +281,47 @@ impl Config {
     /// Checks cross-field rules and normalizes the runtime section.
     pub fn validated(mut self) -> Result<Self> {
         let bad = |msg: String| Err(Error::InvalidRequest(format!("configuration: {msg}")));
-        self.listen_addr()?;
+        let listen = self.listen_addr()?;
         self.ops_addr()?;
+        let tls = match (&self.server.tls_cert_file, &self.server.tls_key_file) {
+            (None, None) => false,
+            (Some(_), Some(_)) => true,
+            _ => return bad("tls_cert_file and tls_key_file must be set together".into()),
+        };
+        if self.server.public_base_url.is_empty() {
+            if tls && !listen.ip().is_loopback() {
+                return bad(
+                    "public_base_url must name the https:// address clients use (it must match \
+                     the certificate) when the API listener is not on loopback"
+                        .into(),
+                );
+            }
+            let local = if listen.ip().is_loopback() {
+                listen
+            } else if listen.is_ipv6() {
+                SocketAddr::from((std::net::Ipv6Addr::LOCALHOST, listen.port()))
+            } else {
+                SocketAddr::from((std::net::Ipv4Addr::LOCALHOST, listen.port()))
+            };
+            let scheme = if tls { "https" } else { "http" };
+            self.server.public_base_url = format!("{scheme}://{local}");
+        }
         let base = url::Url::parse(&self.server.public_base_url)
             .map_err(|e| Error::InvalidRequest(format!("configuration: public_base_url: {e}")))?;
         if !matches!(base.scheme(), "http" | "https") || base.host_str().is_none() {
             return bad("public_base_url must be an http:// or https:// URL".into());
         }
+        if tls && base.scheme() != "https" {
+            return bad(
+                "public_base_url must be an https:// URL when tls_cert_file is set: \
+                 clients would be handed ws:// URLs the listener refuses"
+                    .into(),
+            );
+        }
         let server = &self.server;
+        if !(1..=60).contains(&server.tls_handshake_timeout_secs) {
+            return bad("tls_handshake_timeout_secs must be 1..=60".into());
+        }
         if server.max_relay_connections_per_session == 0
             || server.max_relay_connections_per_session > 256
         {
@@ -354,7 +401,8 @@ impl Config {
         };
         let state = abs(&self.storage.state_dir)?;
         let keys = std::iter::once(&self.storage.snapshot_key_file)
-            .chain(&self.storage.retired_snapshot_key_files);
+            .chain(&self.storage.retired_snapshot_key_files)
+            .chain(&self.server.tls_key_file);
         for key in keys {
             if abs(key)?.starts_with(&state) {
                 return Err(Error::InvalidRequest(format!(
@@ -569,5 +617,77 @@ mod tests {
                 "{bad}"
             );
         }
+    }
+
+    #[test]
+    fn public_base_url_follows_the_listener_scheme() {
+        let url = |extra: &str| {
+            Config::from_toml(&format!("{KEY}{extra}")).map(|c| c.server.public_base_url)
+        };
+        let tls = "tls_cert_file = \"/etc/bx/c.pem\"\ntls_key_file = \"/etc/bx-keys/k.pem\"\n";
+        assert_eq!(url("").unwrap(), "http://127.0.0.1:7690");
+        assert_eq!(
+            url("[server]\nlisten = \"127.0.0.1:9000\"\n").unwrap(),
+            "http://127.0.0.1:9000"
+        );
+        assert_eq!(
+            url(&format!("[server]\n{tls}")).unwrap(),
+            "https://127.0.0.1:7690"
+        );
+        assert_eq!(
+            url(&format!("[server]\nlisten = \"[::1]:9443\"\n{tls}")).unwrap(),
+            "https://[::1]:9443"
+        );
+        assert_eq!(
+            url("[server]\nlisten = \"127.0.0.2:9000\"\n").unwrap(),
+            "http://127.0.0.2:9000"
+        );
+        assert_eq!(
+            url("[server]\nlisten = \"[::]:9000\"\n").unwrap(),
+            "http://[::1]:9000"
+        );
+        // An explicit URL is kept; behind a reverse proxy https stays allowed without TLS here.
+        assert_eq!(
+            url("[server]\npublic_base_url = \"https://bx.example\"\n").unwrap(),
+            "https://bx.example"
+        );
+        // TLS here with a plaintext URL would hand out ws:// URLs the listener refuses.
+        let err = url(&format!(
+            "[server]\npublic_base_url = \"http://127.0.0.1:7690\"\n{tls}"
+        ))
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains("https://"), "{err}");
+        // Off loopback the certificate's name cannot be guessed.
+        assert!(url(&format!("[server]\nlisten = \"0.0.0.0:7690\"\n{tls}")).is_err());
+        assert_eq!(
+            url(&format!(
+                "[server]\nlisten = \"0.0.0.0:7690\"\npublic_base_url = \"https://bx.example\"\n{tls}"
+            ))
+            .unwrap(),
+            "https://bx.example"
+        );
+    }
+
+    #[test]
+    fn tls_settings_are_bounded_and_the_key_stays_out_of_the_state_dir() {
+        let tls = "tls_cert_file = \"/etc/bx/c.pem\"\ntls_key_file = \"/etc/bx-keys/k.pem\"\n";
+        let ok = Config::from_toml(&format!("{KEY}[server]\n{tls}")).unwrap();
+        assert_eq!(ok.server.tls_handshake_timeout_secs, 10);
+        for bad in [
+            "tls_handshake_timeout_secs = 0",
+            "tls_handshake_timeout_secs = 61",
+        ] {
+            assert!(
+                Config::from_toml(&format!("{KEY}[server]\n{tls}{bad}\n")).is_err(),
+                "{bad}"
+            );
+        }
+        let err = Config::from_toml(&format!(
+            "{KEY}[storage]\nstate_dir = \"/var/lib/bx\"\n[server]\ntls_cert_file = \"/etc/bx/c.pem\"\ntls_key_file = \"/var/lib/bx/k.pem\"\n"
+        ))
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains("outside"), "{err}");
     }
 }

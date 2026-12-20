@@ -7,15 +7,23 @@
 # Every value shown is the default unless marked REQUIRED.
 
 [server]
-# API + authenticated CDP relay. Plaintext HTTP/WebSocket: keep it on loopback
-# or a trusted network, and terminate TLS in a reverse proxy for remote use.
+# API + authenticated CDP relay. Plaintext HTTP/WebSocket unless tls_cert_file
+# and tls_key_file are set below: keep it on loopback or a trusted network, or
+# terminate TLS in a reverse proxy (or here) for remote use.
 listen = "127.0.0.1:7690"
 # Operations listener: /healthz, /readyz, /metrics. Keep it off the public network.
 ops_listen = "127.0.0.1:7691"
 # The URL clients use to reach `listen`. The `cdp_url` handed to clients is
 # derived from it (http -> ws, https -> wss). Set it to the https:// URL of your
-# TLS-terminating proxy when you have one.
+# TLS-terminating proxy when you have one. Left unset it is http://127.0.0.1:<port>,
+# or https://127.0.0.1:<port> with the TLS files below.
 public_base_url = "http://127.0.0.1:7690"
+# Serve HTTPS/WSS from the worker itself (both or neither). PEM chain, leaf first,
+# and an unencrypted PEM key owned by the worker's user, mode 0600, outside
+# storage.state_dir. Needs an https:// public_base_url. The ops listener stays plaintext.
+# tls_cert_file = "/etc/browserx/tls/fullchain.pem"
+# tls_key_file = "/etc/browserx-keys/tls.key"
+# tls_handshake_timeout_secs = 10            # 1..=60
 # Relay and listener limits.
 max_relay_connections_per_session = 4        # WebSocket connections per session; more get 429
 scoped_relay_max_message_bytes = 16777216    # largest message on a shared-session relay

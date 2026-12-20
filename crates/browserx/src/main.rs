@@ -35,6 +35,11 @@ fn check_config(path: &std::path::Path) -> Result<()> {
     writeln!(out, "  api listener:      {}", cfg.server.listen)?;
     writeln!(out, "  ops listener:      {}", cfg.server.ops_listen)?;
     writeln!(out, "  public base url:   {}", cfg.server.public_base_url)?;
+    if browserx_server::TlsServer::from_config(&cfg)?.is_some() {
+        writeln!(out, "  api tls:           on (certificate and key load)")?;
+    } else {
+        writeln!(out, "  api tls:           off")?;
+    }
     writeln!(out, "  api keys:          {}", cfg.auth.api_keys.len())?;
     writeln!(out, "  max browsers:      {}", cfg.pool.max_browsers)?;
     writeln!(
@@ -52,14 +57,20 @@ fn check_config(path: &std::path::Path) -> Result<()> {
         "  state directory:   {}",
         cfg.storage.state_dir.display()
     )?;
-    for (name, addr) in [
-        ("listen", cfg.listen_addr()?),
-        ("ops_listen", cfg.ops_addr()?),
+    let api_tls = cfg.server.tls_cert_file.is_some();
+    for (name, addr, terminated) in [
+        ("listen", cfg.listen_addr()?, api_tls),
+        ("ops_listen", cfg.ops_addr()?, false),
     ] {
         if !addr.ip().is_loopback() {
+            let need = if terminated {
+                "access control"
+            } else {
+                "TLS and access control"
+            };
             writeln!(
                 out,
-                "warning: {name} {addr} is not a loopback address; put TLS and access control in front of it"
+                "warning: {name} {addr} is not a loopback address; put {need} in front of it"
             )?;
         }
     }

@@ -373,8 +373,11 @@ pub struct Verification {
 
 /// Recomputes every hash of the log at `path` and checks the links.
 ///
+/// The file is opened once, without following a final symlink or blocking, and must be a
+/// regular file.
+///
 /// # Errors
-/// When the file cannot be read.
+/// When the file cannot be read or is not a regular file.
 pub fn verify(path: &Path) -> io::Result<Verification> {
     walk(path, u64::MAX, |_, _| {}).map(|(chain, _)| chain)
 }
@@ -394,7 +397,7 @@ fn walk(
             format!("the log is larger than {max_bytes} bytes"),
         )
     };
-    let file = File::open(path)?;
+    let file = crate::offline_file::open_regular(path)?;
     if file.metadata()?.len() > max_bytes {
         return Err(too_large());
     }
@@ -576,17 +579,14 @@ pub enum SummaryError {
 /// counters of [`Summary`].
 ///
 /// # Errors
-/// When the path is not a regular file or is larger than [`MAX_SUMMARY_BYTES`], when it cannot
-/// be read, or when the hash chain breaks (an oversized, malformed, edited, removed or moved
-/// record). An empty log is intact and has zero counts.
+/// When the path is a symlink or not a regular file, when it is larger than
+/// [`MAX_SUMMARY_BYTES`], when it cannot be read, or when the hash chain breaks (an oversized,
+/// malformed, edited, removed or moved record). An empty log is intact and has zero counts.
 pub fn summarize(path: &Path) -> Result<Summary, SummaryError> {
     summarize_within(path, MAX_SUMMARY_BYTES)
 }
 
 fn summarize_within(path: &Path, max_bytes: u64) -> Result<Summary, SummaryError> {
-    if !std::fs::metadata(path)?.is_file() {
-        return Err(io::Error::new(io::ErrorKind::InvalidInput, "not a regular file").into());
-    }
     let mut summary = Summary::default();
     let (chain, bytes) = walk(path, max_bytes, |value, record_bytes| {
         summary.add(value, record_bytes);
@@ -603,6 +603,8 @@ fn summarize_within(path: &Path, max_bytes: u64) -> Result<Summary, SummaryError
     Ok(summary)
 }
 
+#[cfg(test)]
+mod pair_tests;
 #[cfg(test)]
 mod summary_tests;
 

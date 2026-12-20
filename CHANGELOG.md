@@ -6,6 +6,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- **`browserx mcp audit-review <path> [--report] --markdown`.** Prints the same aggregate counts as one deterministic Markdown document for a ticket: fixed headings, a table of records, bytes, `ok`, `error`, `refused` and `other`, whether the input was a verified local audit chain or a validated portable report, and a note that origin and completeness are unknown. An empty input says that it does not establish workload success. `--markdown` cannot be combined with `--json` (usage error, no output). Text and JSON output are unchanged. The command still reads no configuration, secret or service, never writes a file and prints no path or content. Redirect to a new restricted file outside the source directory, for example `browserx mcp audit-review review.json --report --markdown > review.md`.
+- **Optional TLS on the public listener (`server.tls_cert_file`, `server.tls_key_file`).** Set both to PEM files and the worker serves HTTPS and WSS itself, so a reverse proxy is no longer required. Unset, nothing changes and the listener stays plaintext. The material is read once at start and the worker (and `browserx config check`) refuses to start, before any state is created or port bound, when one key is set without the other, a file is missing, oversized or not a regular file, the certificate or key is not valid PEM, the key is encrypted, unsupported or does not match the leaf certificate, the key file is not owned by the worker's user with mode `0600` or stricter, the key file is inside `storage.state_dir`, or `public_base_url` is not `https://`. TLS is rustls (1.2 and 1.3, no client certificates, ALPN `http/1.1`). A connection counts against `max_connections` while it handshakes, a handshake over `tls_handshake_timeout_secs` (default 10, `1`..`60`) is closed, and `header_read_timeout_secs` applies after it; plaintext clients get no HTTP answer. The ops listener stays plaintext and loopback by default. Certificates are not reloaded at runtime: rotate with a restart, see [TLS certificate rotation](docs/guides/operations.md#tls-certificate). `browserx config check` prints whether TLS is on and loads the material. Library entry points: `TlsServer` and `serve_tls`.
+
+### Fixed
+
+- Pool health checks no longer wrap large recovery totals. The sampler ignores unrelated and non-finite samples and reports an unavailable launch average when the sum is missing or invalid, rather than reporting zero.
+
+### Changed
+
+- **`server.public_base_url` defaults from the listener.** When omitted it follows the loopback address, port and TLS setting instead of always using `http://127.0.0.1:7690`. The default `listen` gives the same value as before. Non-loopback TLS listeners require an explicit HTTPS URL.
+- **Offline audit commands read only a concrete regular file.** `browserx mcp audit verify`, `audit summary` and `audit-review` (log and `--report`) now open their input once, without following a final symlink or blocking, and check the opened handle instead of the path. A final symlink, a directory, a named pipe or another special file is refused as an I/O failure with no counts. Regular files, hard links, limits, verdicts and output are unchanged. A scheduled job that passes a `latest` symlink must pass the retained file instead; see [Offline input files](docs/guides/mcp.md#offline-input-files).
+
 ## [0.2.0] - 2026-12-18
 
 Source release only. No binaries, container images or crates.io packages are published.

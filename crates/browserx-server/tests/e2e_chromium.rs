@@ -6,7 +6,7 @@ mod common;
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use browserx_core::SessionId;
 use browserx_pool::PoolConfig;
@@ -188,7 +188,9 @@ async fn real_browser_snapshot_round_trip_after_crash() {
         return;
     };
 
+    let started = Instant::now();
     let created = s.create(json!({"persistence": "snapshot"})).await;
+    let create_time = started.elapsed();
     let id = created["session"]["session_id"]
         .as_str()
         .unwrap()
@@ -213,9 +215,15 @@ async fn real_browser_snapshot_round_trip_after_crash() {
         .unwrap();
     assert_eq!(resp.status(), 200, "{:?}", resp.text().await);
 
+    let snapshot = resp.json::<Value>().await.unwrap();
+    let sealed_bytes = snapshot["snapshot"]["size"].as_u64().unwrap();
+    assert!(sealed_bytes > 0);
+
+    let recovery_started = Instant::now();
     sigkill(s.pool.browser_pid(SessionId::parse(&id).unwrap()).unwrap());
     assert!(wait_closed(&mut ws).await);
     let attached = attach(&s, &id, &token).await;
+    let recovery_time = recovery_started.elapsed();
     assert_eq!(attached["outcome"], "restored_from_snapshot");
     let (mut ws, _) = tokio_tungstenite::connect_async(attached["cdp_url"].as_str().unwrap())
         .await
@@ -230,6 +238,12 @@ async fn real_browser_snapshot_round_trip_after_crash() {
     assert!(
         names.contains(&"bx_sid"),
         "cookie must be restored from the snapshot: {cookies}"
+    );
+
+    eprintln!(
+        "browserx_sample persistence=snapshot create_us={} crash_to_attach_us={} sealed_bytes={sealed_bytes}",
+        create_time.as_micros(),
+        recovery_time.as_micros()
     );
 
     // Releasing takes a final snapshot and stops the browser with confirmation.
@@ -249,8 +263,12 @@ async fn real_shared_browser_isolates_contexts() {
     let Some(s) = start_real(dir.path()).await else {
         return;
     };
+    let started = Instant::now();
     let a = s.create(json!({"isolation": "shared_browser"})).await;
+    let first = started.elapsed();
+    let started = Instant::now();
     let b = s.create(json!({"isolation": "shared_browser"})).await;
+    let second = started.elapsed();
     let (mut wa, _) = tokio_tungstenite::connect_async(a["cdp_url"].as_str().unwrap())
         .await
         .unwrap();
@@ -319,4 +337,9 @@ async fn real_shared_browser_isolates_contexts() {
     assert!(attached["result"]["sessionId"].is_string(), "{attached}");
     let cookies = rpc(&mut wa, 6, "Storage.getCookies", json!({})).await;
     assert!(cookies.get("error").is_none(), "{cookies}");
+    eprintln!(
+        "browserx_sample isolation=shared_browser concurrent_sessions=2 first_create_us={} second_create_us={}",
+        first.as_micros(),
+        second.as_micros()
+    );
 }

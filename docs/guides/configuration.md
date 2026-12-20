@@ -14,14 +14,35 @@ A commented example is in [`examples/browserx.toml`](../../examples/browserx.tom
 | --- | --- | --- |
 | `listen` | `"127.0.0.1:7690"` | Address of the public listener: `/v1/...` and `/cdp/...` |
 | `ops_listen` | `"127.0.0.1:7691"` | Address of the ops listener: `/healthz`, `/readyz`, `/metrics` |
-| `public_base_url` | `"http://127.0.0.1:7690"` | The externally reachable base URL. `cdp_url` values are built from it with the scheme switched to `ws`/`wss`. Set it to the address clients really use (for example behind a TLS reverse proxy) |
+| `public_base_url` | Loopback address and port of `listen`; HTTP by default, HTTPS with TLS | The externally reachable base URL. `cdp_url` uses the corresponding `ws`/`wss` scheme. For a non-loopback listener the plaintext default uses `127.0.0.1` or `[::1]` in the same address family. Set the address clients actually use. With `tls_cert_file` set it must be `https://`, and a non-loopback TLS listener requires an explicit URL. |
+| `tls_cert_file` | unset | PEM certificate chain, leaf first. Set together with `tls_key_file` to make the public listener serve HTTPS and WSS itself; see [TLS](#tls) |
+| `tls_key_file` | unset | PEM private key for `tls_cert_file` |
+| `tls_handshake_timeout_secs` | `10` | Time a client has to complete the TLS handshake. `1`..`60` |
 | `max_relay_connections_per_session` | `4` | Relay (WebSocket) connections one session may have open. More are refused with `429 capacity`. `1`..`256` |
 | `scoped_relay_max_message_bytes` | `16777216` | Largest WebSocket message, in bytes, on a shared-session relay (dedicated relays allow 64 MiB). `65536`..`67108864` |
 | `header_read_timeout_secs` | `10` | Time a client has to send a complete request head on either listener; also closes idle keep-alive connections. `1`..`300` |
 | `max_connections` | `1024` | Open connections the public listener keeps (relay connections count); further ones are closed at once |
 | `ops_max_connections` | `64` | The same for the ops listener |
 
-Both listeners speak plaintext. Keep them on loopback or a trusted network, or terminate TLS in front. See [isolation and security](../design/isolation-and-security.md#transport).
+Unless TLS is configured below, both listeners speak plaintext: keep them on loopback or a trusted network, or terminate TLS in front. The ops listener is always plaintext. See [isolation and security](../design/isolation-and-security.md#transport).
+
+### TLS
+
+Without `tls_cert_file` and `tls_key_file` nothing changes: the public listener is plaintext. Set both and the public listener (`/v1/...` and `/cdp/...`) accepts TLS only, so clients use `https://` and `wss://`; there is no fallback to plaintext on the same port. The ops listener (`/healthz`, `/readyz`, `/metrics`) stays plaintext and should stay on loopback or a private network.
+
+```toml
+[server]
+listen = "127.0.0.1:7690"
+public_base_url = "https://bx.internal.example:7690"
+tls_cert_file = "/etc/browserx/tls/fullchain.pem"
+tls_key_file = "/etc/browserx-keys/tls.key"
+```
+
+- **Material.** `tls_cert_file` holds the leaf certificate first, then any intermediates, as PEM. `tls_key_file` holds one unencrypted PEM private key (PKCS#8, PKCS#1 or SEC1). The certificate must name the host in `public_base_url`; BrowserX does not check names or expiry, clients do.
+- **Fail closed.** The worker (and `browserx config check`) refuses to start when only one of the two keys is set; a file is missing, unreadable, larger than its limit (256 KiB certificate, 64 KiB key) or not a regular file; the certificate file has no certificate or invalid PEM or DER; the key file has no usable unencrypted key; the key does not belong to the leaf certificate; or `public_base_url` is not `https://`. The refusal comes before any state is created or port bound.
+- **Key custody.** The key file must be owned by the user running the worker and have mode `0600` or stricter, and, like the snapshot key, it must live outside `storage.state_dir`.
+- **Protocol.** TLS 1.2 and 1.3 with rustls's default cipher suites, no client certificates, ALPN `http/1.1`. Certificates are not reloaded while the worker runs: see [certificate rotation](operations.md#tls-certificate).
+- **Limits.** A connection counts against `max_connections` from the moment it is accepted, including while it handshakes. A handshake that is not complete after `tls_handshake_timeout_secs` is closed. `header_read_timeout_secs` then covers the request head as before. A plaintext client talking to the TLS port is closed and gets no HTTP answer.
 
 ## `[[auth.api_keys]]`
 
