@@ -13,8 +13,10 @@
 //! confines a cooperative client to its own browser context; it is not a
 //! boundary against a hostile tenant.
 //!
-//! Transport is plaintext WebSocket/HTTP. Terminate TLS in front of the server
-//! for any use beyond a trusted network or loopback.
+//! The API listener is plaintext HTTP/WebSocket unless `[server] tls_cert_file` and
+//! `tls_key_file` name PEM material, in which case it serves HTTPS/WSS itself (see [`TlsServer`]).
+//! The operations listener is always plaintext. Without TLS configured, terminate TLS in front of
+//! the server for any use beyond a trusted network or loopback.
 
 mod api;
 mod auth;
@@ -31,6 +33,7 @@ mod ops;
 mod relay;
 mod run;
 pub mod scope;
+mod tls;
 
 pub use api::{AppState, Owner, ReadyProbe, TOKEN_HEADER, api_router};
 pub use auth::{Authenticator, key_digest};
@@ -43,4 +46,5 @@ pub use error::{ApiError, status_of};
 pub use limits::ServerLimits;
 pub use ops::{ops_router, render_metrics};
 pub use relay::MAX_MESSAGE_BYTES;
-pub use run::{build, ping_lease_registry, run, serve, shutdown_signal};
+pub use run::{build, ping_lease_registry, run, serve, serve_tls, shutdown_signal};
+pub use tls::TlsServer;

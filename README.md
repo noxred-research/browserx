@@ -202,7 +202,7 @@ BrowserX gives automation clients, including AI agents, real browsers and networ
 
 Security properties worth knowing before you deploy:
 
-- The relay speaks plaintext `ws://`. Keep it on loopback or a trusted network, or terminate TLS in front of it. The `cdp_url` contains the lease token.
+- The relay speaks plaintext `ws://` unless you configure [TLS](docs/guides/configuration.md#tls) on the listener (`wss://`). Without TLS keep it on loopback or a trusted network, or terminate TLS in front of it. The `cdp_url` contains the lease token.
 - Snapshots are credentials. They are encrypted at rest with a key file that you must protect and back up separately.
 - Shared-browser isolation separates browser contexts. It is not a boundary against a hostile tenant; use dedicated isolation for that.
 - The default egress policy refuses private, loopback, link-local and metadata destinations.

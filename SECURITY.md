@@ -82,7 +82,7 @@ This safe harbor covers the BrowserX project only. It does not authorize testing
 - findings that require an operator to deliberately grant a credential, a token, filesystem access to `state_dir` or a network position to an attacker;
 - what a target site does with traffic from browsers a worker runs, and the behavior of upstream proxies;
 - malicious behavior of a client that holds a valid lease on a **dedicated** browser: it controls a real browser by design;
-- plaintext transport on listeners an operator exposes without TLS termination, which the documentation tells operators to avoid;
+- plaintext transport on listeners an operator exposes without TLS (the built-in `server.tls_cert_file` listener or a terminating proxy), which the documentation tells operators to avoid;
 - denial of service by volume against a deployment that does not use the limits the documentation tells operators to configure;
 - what a model says or concludes: an advisory tool (`summarize_page`, `extract_data`, `diagnose`) that returns wrong, incomplete or manipulated text is a quality issue, not a vulnerability, unless it also bypasses a control listed above;
 - prompt injection that only changes the model's wording or choices inside the scope, capabilities and limits the operator configured;

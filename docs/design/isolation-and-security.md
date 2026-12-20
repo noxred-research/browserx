@@ -70,13 +70,13 @@ The key file must live **outside `state_dir`**: browsers run as the worker's uid
 
 ## Transport
 
-The relay and the API speak plaintext HTTP and `ws://`. BrowserX does not terminate TLS.
+By default the relay and the API speak plaintext HTTP and `ws://`. The public listener can terminate TLS itself when `server.tls_cert_file` and `server.tls_key_file` are set (see [configuration](../guides/configuration.md#tls)); it then speaks HTTPS and `wss://` only, and refuses to start on missing, malformed or mismatched material. The ops listener is always plaintext.
 
-Both listeners close a connection that does not deliver a complete request head within `header_read_timeout_secs` (10 by default; the timeout also ends idle keep-alive connections) and stop accepting new connections once `max_connections` (API, default 1024) or `ops_max_connections` (default 64) are open. A session accepts at most `max_relay_connections_per_session` (default 4) relay connections; more are refused with `429`. These limits blunt slow-header and connection-flood clients, but an exposed listener still belongs behind a reverse proxy that applies its own limits.
+Both listeners (with TLS, after the handshake, which has its own bound) close a connection that does not deliver a complete request head within `header_read_timeout_secs` (10 by default; the timeout also ends idle keep-alive connections) and stop accepting new connections once `max_connections` (API, default 1024) or `ops_max_connections` (default 64) are open. A session accepts at most `max_relay_connections_per_session` (default 4) relay connections; more are refused with `429`. These limits blunt slow-header and connection-flood clients, but an exposed listener still belongs behind a reverse proxy that applies its own limits.
 
 - On a single machine, keep `server.listen` on loopback.
 - On a trusted network, restrict by firewall.
-- Across untrusted networks, put a TLS-terminating reverse proxy in front, forward WebSocket upgrades for `/cdp/`, set `server.public_base_url` to the external address so that returned `cdp_url` values use the external host (and `wss://` when you terminate TLS), and keep paths out of its access logs.
+- Across untrusted networks, either enable the built-in TLS listener or put a TLS-terminating reverse proxy in front. Either way restrict who can reach the port; the built-in listener has no per-client rate limiting beyond the connection caps. With a proxy, forward WebSocket upgrades for `/cdp/`, set `server.public_base_url` to the external address so that returned `cdp_url` values use the external host (and `wss://` when you terminate TLS), and keep paths out of its access logs.
 
 ## Browser hardening
 

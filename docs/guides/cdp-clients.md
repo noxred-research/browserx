@@ -25,7 +25,7 @@ The URL has the form `ws://<host>:<port>/cdp/<session_id>/<token>`. It is alread
 
 - Message size is capped at 64 MiB per message.
 - The server pings every 30 seconds and closes a connection that stays silent (no frame, pongs included) for 120 seconds. Ordinary WebSocket clients answer pings on their own.
-- Plaintext `ws://` is only suitable on loopback or a trusted network. For remote use, terminate TLS in a reverse proxy and set `server.public_base_url` to the external `https://` address so that `cdp_url` is returned as `wss://...`.
+- Plaintext `ws://` is only suitable on loopback or a trusted network. For remote use, either set `server.tls_cert_file` and `server.tls_key_file` so the worker serves `wss://` itself (see [TLS](configuration.md#tls)), or terminate TLS in a reverse proxy and set `server.public_base_url` to the external `https://` address. Either way `cdp_url` is returned as `wss://...`.
 - Do not log the URL: the path is the credential.
 
 ## Handling the outcome

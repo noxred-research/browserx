@@ -507,6 +507,7 @@ dependencies = [
  "clap",
  "hex",
  "rand 0.10.3",
+ "rcgen",
  "reqwest",
  "serde",
  "serde_json",
@@ -661,7 +662,9 @@ dependencies = [
  "hyper-util",
  "nix",
  "rand 0.10.3",
+ "rcgen",
  "reqwest",
+ "rustls",
  "serde",
  "serde_json",
  "sha2 0.11.1",
@@ -669,12 +672,14 @@ dependencies = [
  "time",
  "tokio",
  "tokio-postgres",
+ "tokio-rustls",
  "tokio-tungstenite 0.30.0",
  "tokio-util",
  "toml",
  "tracing",
  "tracing-subscriber",
  "url",
+ "zeroize",
 ]
 
 [[package]]

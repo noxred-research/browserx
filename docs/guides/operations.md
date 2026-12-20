@@ -7,7 +7,7 @@ Running a BrowserX worker: what to watch, how to back it up, how to rotate keys,
 - One worker is one process on one machine. It owns the browsers it launched. If the worker crashes they keep running until the next worker starts and kills the ones it can verify (see [startup reconciliation](../design/recovery.md#startup-reconciliation)).
 - Run it as an unprivileged user with a dedicated `state_dir`, under a supervisor that restarts it (systemd, a container runtime).
 - Size the host for `pool.max_browsers` browsers. A headless Chromium typically needs several hundred MiB; leave headroom for page memory and for browsers being launched or torn down.
-- Put a TLS-terminating reverse proxy in front for any remote client; keep paths for `/cdp/` out of its logs. See [isolation and security](../design/isolation-and-security.md#transport).
+- For any remote client enable the [built-in TLS listener](configuration.md#tls) or put a TLS-terminating reverse proxy in front; keep paths for `/cdp/` out of any proxy's logs. See [isolation and security](../design/isolation-and-security.md#transport).
 - Expose the ops listener only to your orchestrator and monitoring.
 
 ## Health and readiness
@@ -125,6 +125,17 @@ The owner of a session is the key's `name`. A key with a **new name** cannot see
 
 A token is per session. Rotate one by [handoff](../design/handoff.md), which replaces it and cuts off the old holder. Do this when a token may have leaked.
 
+### TLS certificate
+
+Only with the built-in TLS listener. The worker reads `server.tls_cert_file` and `server.tls_key_file` once at start, so a renewed certificate takes effect at the next [restart](#restarts-and-upgrades), which ends the sessions' browsers and recovers them as described there. Rotate like this:
+
+1. Write the new chain and key next to the old ones (not over them): the key mode `0600`, owned by the worker's user, outside `storage.state_dir`.
+2. Point `tls_cert_file` and `tls_key_file` at the new files and run `browserx config check <file>`. It loads the material and fails on a bad chain, a bad key or a mismatch, without touching the running worker.
+3. Restart the worker. If it refuses to start, the old files are still in place: repoint the configuration at them.
+4. Delete the old key. If it may have leaked, also revoke the old certificate with your CA.
+
+Renew with a lead time larger than your restart window; a worker keeps serving an expired certificate and clients will refuse it. If `public_base_url` changes with the certificate, clients must use the new `cdp_url` values, which are returned at create and attach.
+
 ### Snapshot key
 
 One key is **active** and seals every new snapshot. Earlier keys can be kept as **retired**: they can only open old snapshots, never seal new ones. Each snapshot records the `key_id` of the key that sealed it, and the worker picks the matching key when it reads one.
@@ -238,3 +249,5 @@ The default CI job runs the test suite without a browser: tests that need Chromi
 | `500` on create or attach of a snapshot session; the log says `unknown key_id` | No loaded key matches the snapshot's `key_id` | Add the old key file to `retired_snapshot_key_files`; see [key rotation](#snapshot-key) |
 | Sessions `lost` after a restart | Their recovery was `none`, or recovery failed three times | Check the lease's `reason` field and the logs |
 | Clients behind TLS get `ws://` URLs | `server.public_base_url` is not the external address | Set it to the `https://` URL clients use |
+| Worker refuses to start with `TLS ...` in the message | The certificate or key file is missing, malformed, mismatched, or the key is not `0600` and owned by the worker's user | Fix the file named in the message; `browserx config check` repeats the test |
+| Clients get a TLS error or a closed connection from the public port | The client speaks plaintext to a TLS listener, or does not trust the certificate | Use `https://`/`wss://` and a certificate the client trusts for the `public_base_url` host |
