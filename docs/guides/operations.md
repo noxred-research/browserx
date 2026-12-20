@@ -226,6 +226,25 @@ Pre-1.0, the lease database schema carries a migration table and the snapshot pl
 | `auth.api_keys.max_sessions` | One owner's footprint | Set per client, so a runaway client cannot take the pool |
 | `session.snapshot_interval_secs` | Snapshot IO and the recovery point | 60 s default; lower it for important state, or snapshot on demand after changes |
 
+### Local sizing sample
+
+On a disposable host with Chromium installed, run:
+
+```sh
+cargo test --locked -p browserx-server --test e2e_chromium -- --nocapture --test-threads=1
+```
+
+Require passing tests, both `browserx_sample` lines and no `SKIP:`. The shared-browser
+test holds two live sessions together and reports sequential creation times. The
+snapshot test reports creation time, sealed payload bytes for one synthetic cookie,
+and time from terminating the disposable browser to a successful recovery response.
+It checks the restored state separately. Times are in microseconds and include
+loopback API overhead, unlike `browserx_launch_seconds`.
+
+These are debug-build samples with in-memory stores, not capacity limits. Measure
+your workload with production storage and resource limits before setting quotas.
+Two concurrent sessions establish a lower bound only, not a recommended pool size.
+
 ## Disk
 
 - Snapshot files are small (cookies and storage of a few origins), but `snapshot_keep` versions of every profile accumulate. Delete profiles you no longer need with `DELETE /v1/profiles/{id}`.
