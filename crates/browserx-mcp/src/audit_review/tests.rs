@@ -105,17 +105,17 @@ fn native_log(dir: &std::path::Path) -> std::path::PathBuf {
 fn regular_log_and_report_review_as_before() {
     let dir = tempfile::tempdir().unwrap();
     let log = native_log(dir.path());
-    let text = render(&log, false, false).unwrap();
+    let text = render(&log, false, Format::Text).unwrap();
     assert!(text.starts_with("Product: browser\nRecords: 2\n"), "{text}");
     assert!(text.contains("\nOK: 1\nError: 0\nRefused: 1\nOther: 0\n"));
-    let json = render(&log, false, true).unwrap();
+    let json = render(&log, false, Format::Json).unwrap();
 
     let report = dir.path().join("review.json");
     std::fs::write(&report, &json).unwrap();
-    assert_eq!(render(&report, true, true).unwrap(), json);
+    assert_eq!(render(&report, true, Format::Json).unwrap(), json);
     assert_eq!(
-        render(&report, true, false).unwrap(),
-        render(&log, false, false).unwrap()
+        render(&report, true, Format::Text).unwrap(),
+        render(&log, false, Format::Text).unwrap()
     );
 }
 
@@ -134,19 +134,19 @@ fn a_final_symlink_directory_or_fifo_is_never_reviewed() {
     let pipe = dir.path().join("pipe");
     fifo(&pipe);
     let directory = dir.path().to_path_buf();
-    assert!(render(&log, false, true).is_ok());
-    assert!(render(&report, true, true).is_ok());
+    assert!(render(&log, false, Format::Json).is_ok());
+    assert!(render(&report, true, Format::Json).is_ok());
 
     let results = bounded(move || {
         [
-            render(&log_link, false, false),
-            render(&log_link, false, true),
-            render(&report_link, true, false),
-            render(&report_link, true, true),
-            render(&directory, false, false),
-            render(&directory, true, false),
-            render(&pipe, false, false),
-            render(&pipe, true, false),
+            render(&log_link, false, Format::Text),
+            render(&log_link, false, Format::Json),
+            render(&report_link, true, Format::Text),
+            render(&report_link, true, Format::Json),
+            render(&directory, false, Format::Text),
+            render(&directory, true, Format::Text),
+            render(&pipe, false, Format::Text),
+            render(&pipe, true, Format::Text),
         ]
     });
     assert_eq!(
@@ -171,20 +171,20 @@ fn report_boundary_and_broken_inputs_still_fail_visibly() {
     let mut input = SAMPLE.as_bytes().to_vec();
     input.resize(MAX_REPORT_BYTES, b' ');
     std::fs::write(&path, &input).unwrap();
-    assert!(render(&path, true, true).is_ok());
+    assert!(render(&path, true, Format::Json).is_ok());
     input.push(b' ');
     std::fs::write(&path, &input).unwrap();
     assert_eq!(
-        render(&path, true, true).unwrap_err(),
+        render(&path, true, Format::Json).unwrap_err(),
         "cannot read portable audit report"
     );
     std::fs::write(&path, SAMPLE.replace("\"other\":4", "\"other\":5")).unwrap();
-    assert_eq!(render(&path, true, true).unwrap_err(), INVALID);
+    assert_eq!(render(&path, true, Format::Json).unwrap_err(), INVALID);
 
     let log = native_log(dir.path());
     let text = std::fs::read_to_string(&log).unwrap();
     std::fs::write(&log, text.replacen("\"refused\"", "\"ok\"", 1)).unwrap();
-    assert_eq!(render(&log, false, false).unwrap_err(), UNVERIFIED);
+    assert_eq!(render(&log, false, Format::Text).unwrap_err(), UNVERIFIED);
 }
 
 const SENTINEL: &str = "private-sentinel-7f3a";
@@ -251,8 +251,8 @@ fn a_sentinel_in_every_free_text_field_never_reaches_the_review() {
             > 20
     );
 
-    let text = render(&log, false, false).unwrap();
-    let json = render(&log, false, true).unwrap();
+    let text = render(&log, false, Format::Text).unwrap();
+    let json = render(&log, false, Format::Json).unwrap();
     assert!(text.starts_with("Product: browser\nRecords: 4\n"), "{text}");
     assert!(json.contains("\"records\":4,"), "{json}");
     assert!(
@@ -265,14 +265,14 @@ fn a_sentinel_in_every_free_text_field_never_reaches_the_review() {
 
     // Failures name neither the path nor the content.
     let named = dir.path().join(format!("{SENTINEL}-missing.jsonl"));
-    assert_eq!(render(&named, false, false).unwrap_err(), UNVERIFIED);
+    assert_eq!(render(&named, false, Format::Text).unwrap_err(), UNVERIFIED);
     let edited = std::fs::read_to_string(&log).unwrap().replacen(
         "\"outcome\":\"ok\"",
         "\"outcome\":\"error\"",
         1,
     );
     std::fs::write(&log, edited).unwrap();
-    let error = render(&log, false, false).unwrap_err();
+    let error = render(&log, false, Format::Text).unwrap_err();
     assert_eq!(error, UNVERIFIED);
     assert!(!error.contains(SENTINEL));
 }
@@ -282,19 +282,19 @@ fn an_empty_native_log_is_reviewed_as_zero_records_not_as_success() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("audit.jsonl");
     std::fs::write(&path, b"").unwrap();
-    let text = render(&path, false, false).unwrap();
+    let text = render(&path, false, Format::Text).unwrap();
     assert!(
         text.starts_with("Product: browser\nRecords: 0\nBytes: 0\n"),
         "{text}"
     );
     assert!(text.contains("does not establish workload success"));
     assert!(
-        render(&path, false, true)
+        render(&path, false, Format::Json)
             .unwrap()
             .contains("\"records\":0,\"bytes\":0,")
     );
     assert_eq!(
-        render(&dir.path().join("missing.jsonl"), false, false).unwrap_err(),
+        render(&dir.path().join("missing.jsonl"), false, Format::Text).unwrap_err(),
         UNVERIFIED
     );
 }
@@ -309,22 +309,134 @@ fn successive_reviews_do_not_share_state() {
     let first = native_log(&first_dir);
     let second = sentinel_log(&second_dir);
 
-    let before = render(&first, false, true).unwrap();
-    let other = render(&second, false, true).unwrap();
+    let before = render(&first, false, Format::Json).unwrap();
+    let other = render(&second, false, Format::Json).unwrap();
     assert_ne!(before, other);
     assert!(other.contains("\"records\":4,"), "{other}");
     // A refused input in between changes nothing about the next review.
-    assert!(render(&dir.path().join("missing.jsonl"), false, true).is_err());
-    assert_eq!(render(&first, false, true).unwrap(), before);
+    assert!(render(&dir.path().join("missing.jsonl"), false, Format::Json).is_err());
+    assert_eq!(render(&first, false, Format::Json).unwrap(), before);
     assert!(before.contains("\"records\":2,"), "{before}");
 
     // A report read between two logs leaves no trace either.
     let report = dir.path().join("review.json");
     std::fs::write(&report, SAMPLE).unwrap();
     assert!(
-        render(&report, true, true)
+        render(&report, true, Format::Json)
             .unwrap()
             .contains("\"records\":10,")
     );
-    assert_eq!(render(&second, false, true).unwrap(), other);
+    assert_eq!(render(&second, false, Format::Json).unwrap(), other);
+}
+
+fn markdown_of(product: &str, counts: [u64; 6], note: &str, basis: &str) -> String {
+    let [records, bytes, ok, error, refused, other] = counts;
+    format!(
+        "# Audit review\n\nProduct: {product}\n\nInput: {basis}\n\n| Measure | Count |\n| --- | ---: |\n| Records | {records} |\n| Bytes | {bytes} |\n| OK | {ok} |\n| Error | {error} |\n| Refused | {refused} |\n| Other | {other} |\n\n{note}\n\nOrigin and completeness: unknown."
+    )
+}
+
+const NONEMPTY_NOTE: &str =
+    "Other includes every record outside the three named outcomes. Records are not unique calls.";
+const EMPTY_NOTE: &str = "No records. This does not establish workload success.";
+const REPORT_BASIS: &str = "Validated portable report. Source chain not checked.";
+const NATIVE_BASIS: &str = "Verified local audit chain.";
+
+#[test]
+fn markdown_has_the_exact_template_for_every_product_and_report_basis() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("review.json");
+    for product in ["crawler", "browser", "proxy"] {
+        std::fs::write(&path, SAMPLE.replace("crawler", product)).unwrap();
+        assert_eq!(
+            render(&path, true, Format::Markdown).unwrap(),
+            markdown_of(product, [10, 9100, 1, 2, 3, 4], NONEMPTY_NOTE, REPORT_BASIS)
+        );
+    }
+    let empty = r#"{"schema_version":1,"product":"proxy","records":0,"bytes":0,"ok":0,"error":0,"refused":0,"other":0}"#;
+    std::fs::write(&path, empty).unwrap();
+    assert_eq!(
+        render(&path, true, Format::Markdown).unwrap(),
+        markdown_of("proxy", [0; 6], EMPTY_NOTE, REPORT_BASIS)
+    );
+}
+
+#[test]
+fn markdown_of_a_native_log_matches_json_and_claims_only_a_checked_chain() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = native_log(dir.path());
+    let json: serde_json::Value =
+        serde_json::from_str(&render(&log, false, Format::Json).unwrap()).unwrap();
+    let count = |field: &str| json[field].as_u64().unwrap();
+    let expected = markdown_of(
+        "browser",
+        [
+            count("records"),
+            count("bytes"),
+            count("ok"),
+            count("error"),
+            count("refused"),
+            count("other"),
+        ],
+        NONEMPTY_NOTE,
+        NATIVE_BASIS,
+    );
+    let document = render(&log, false, Format::Markdown).unwrap();
+    assert_eq!(document, expected);
+    assert_eq!(render(&log, false, Format::Markdown).unwrap(), document);
+
+    let empty = dir.path().join("empty.jsonl");
+    std::fs::write(&empty, b"").unwrap();
+    assert_eq!(
+        render(&empty, false, Format::Markdown).unwrap(),
+        markdown_of("browser", [0; 6], EMPTY_NOTE, NATIVE_BASIS)
+    );
+}
+
+#[test]
+fn markdown_is_never_produced_for_invalid_or_oversized_input() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("review.json");
+    let mut input = SAMPLE.as_bytes().to_vec();
+    input.resize(MAX_REPORT_BYTES, b' ');
+    std::fs::write(&path, &input).unwrap();
+    assert!(render(&path, true, Format::Markdown).is_ok());
+    input.push(b' ');
+    std::fs::write(&path, &input).unwrap();
+    assert_eq!(
+        render(&path, true, Format::Markdown).unwrap_err(),
+        "cannot read portable audit report"
+    );
+    for bad in [
+        SAMPLE.replace("crawler", "# injected\\n| x |"),
+        SAMPLE.replace("crawler", "<b>crawler</b>"),
+        SAMPLE.replace("\"other\":4", "\"other\":5"),
+        SAMPLE.replace("}", ",\"note\":\"x\"}"),
+    ] {
+        std::fs::write(&path, bad).unwrap();
+        assert_eq!(render(&path, true, Format::Markdown).unwrap_err(), INVALID);
+    }
+
+    let log = native_log(dir.path());
+    let text = std::fs::read_to_string(&log).unwrap();
+    std::fs::write(&log, text.replacen("\"refused\"", "\"ok\"", 1)).unwrap();
+    assert_eq!(
+        render(&log, false, Format::Markdown).unwrap_err(),
+        UNVERIFIED
+    );
+}
+
+#[test]
+fn markdown_of_a_sentinel_log_holds_only_fixed_text_and_numbers() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = sentinel_log(dir.path());
+    let document = render(&log, false, Format::Markdown).unwrap();
+    assert!(!document.contains(SENTINEL), "{document}");
+    assert_eq!(
+        document,
+        markdown_of("browser", [4, 0, 1, 1, 0, 2], NONEMPTY_NOTE, NATIVE_BASIS).replace(
+            "| Bytes | 0 |",
+            &format!("| Bytes | {} |", std::fs::metadata(&log).unwrap().len())
+        )
+    );
 }

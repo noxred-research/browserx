@@ -58,7 +58,8 @@ pub enum McpCommand {
     /// bytes, ok, error, refused and other. Reads no configuration, secret or service and prints
     /// no path, name, argument, identifier, timestamp or text. Without `--report` the file is a
     /// native audit log, verified like `audit summary`; with `--report` it is a portable JSON
-    /// report (at most 4096 bytes) from a compatible producer.
+    /// report (at most 4096 bytes) from a compatible producer. `--json` prints one compact object;
+    /// `--markdown` prints one Markdown document of the same counts; they cannot be combined.
     /// Fails with a fixed message and no partial counts. An empty log is not evidence that work
     /// succeeded.
     AuditReview {
@@ -68,8 +69,11 @@ pub enum McpCommand {
         #[arg(long)]
         report: bool,
         /// Print one compact JSON object instead of text.
-        #[arg(long)]
+        #[arg(long, conflicts_with = "markdown")]
         json: bool,
+        /// Print one Markdown document of the same counts instead of text.
+        #[arg(long)]
+        markdown: bool,
     },
     /// Bearer token for the HTTP transport.
     Token {
@@ -376,8 +380,12 @@ fn summary(path: &std::path::Path, json: bool) -> Result<(), McpError> {
     ))
 }
 
-fn audit_review(path: &std::path::Path, report: bool, json: bool) -> Result<(), McpError> {
-    let text = crate::audit_review::render(path, report, json).map_err(McpError::Review)?;
+fn audit_review(
+    path: &std::path::Path,
+    report: bool,
+    format: crate::audit_review::Format,
+) -> Result<(), McpError> {
+    let text = crate::audit_review::render(path, report, format).map_err(McpError::Review)?;
     print(&text)
 }
 
@@ -587,8 +595,19 @@ pub async fn run(
 ) -> Result<(), McpError> {
     match args.command {
         // First and offline: no configuration, secret, service or environment is read.
-        Some(McpCommand::AuditReview { path, report, json }) => {
-            return audit_review(&path, report, json);
+        Some(McpCommand::AuditReview {
+            path,
+            report,
+            json,
+            markdown,
+        }) => {
+            use crate::audit_review::Format;
+            let format = match (json, markdown) {
+                (true, _) => Format::Json,
+                (_, true) => Format::Markdown,
+                _ => Format::Text,
+            };
+            return audit_review(&path, report, format);
         }
         Some(McpCommand::Check { path }) => return check(&path),
         Some(McpCommand::Audit {
@@ -780,7 +799,7 @@ mod tests {
         assert!(matches!(summary(&link, false), Err(McpError::Io { .. })));
         assert!(matches!(summary(&link, true), Err(McpError::Io { .. })));
         assert!(matches!(
-            audit_review(&link, false, false),
+            audit_review(&link, false, crate::audit_review::Format::Text),
             Err(McpError::Review(_))
         ));
     }

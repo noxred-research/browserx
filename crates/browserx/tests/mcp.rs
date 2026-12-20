@@ -457,6 +457,19 @@ const REVIEW_FIELDS: [&str; 8] = [
     "other",
 ];
 
+/// The exact Markdown document for these counts, `[records, bytes, ok, error, refused, other]`.
+fn markdown(product: &str, counts: [u64; 6], basis: &str) -> String {
+    let [records, bytes, ok, error, refused, other] = counts;
+    let note = if records == 0 {
+        "No records. This does not establish workload success."
+    } else {
+        "Other includes every record outside the three named outcomes. Records are not unique calls."
+    };
+    format!(
+        "# Audit review\n\nProduct: {product}\n\nInput: {basis}\n\n| Measure | Count |\n| --- | ---: |\n| Records | {records} |\n| Bytes | {bytes} |\n| OK | {ok} |\n| Error | {error} |\n| Refused | {refused} |\n| Other | {other} |\n\n{note}\n\nOrigin and completeness: unknown.\n"
+    )
+}
+
 fn report(product: &str, records: u64, bytes: u64, ok: u64, error: u64, refused: u64) -> String {
     let other = records - ok - error - refused;
     format!(
@@ -543,6 +556,25 @@ async fn audit_review_counts_a_native_log_offline_and_round_trips_its_report() {
         "deterministic"
     );
 
+    // Markdown carries the same numbers with the fixed template and one final line ending.
+    let expected = markdown(
+        "browser",
+        [1, size, 1, 0, 0, 0],
+        "Verified local audit chain.",
+    );
+    let (ok, document, err) = run_review(&["mcp", "audit-review", audit_arg, "--markdown"]);
+    assert!(ok, "{err}");
+    assert!(err.is_empty(), "{err}");
+    assert_eq!(document, expected);
+    assert_eq!(
+        run_review(&["mcp", "audit-review", audit_arg, "--markdown"]).1,
+        document,
+        "deterministic"
+    );
+    for text_part in private {
+        assert!(!document.contains(text_part), "{document}");
+    }
+
     // The portable report is opt-in and reads back to the same facts, in either format.
     let portable = dir.join("report.json");
     std::fs::write(&portable, &out).unwrap();
@@ -553,6 +585,22 @@ async fn audit_review_counts_a_native_log_offline_and_round_trips_its_report() {
     let (ok, again, err) = run_review(&["mcp", "audit-review", portable_arg, "--report"]);
     assert!(ok, "{err}");
     assert_eq!(again, text);
+    let (ok, again, err) = run_review(&[
+        "mcp",
+        "audit-review",
+        portable_arg,
+        "--report",
+        "--markdown",
+    ]);
+    assert!(ok, "{err}");
+    assert_eq!(
+        again,
+        markdown(
+            "browser",
+            [1, size, 1, 0, 0, 0],
+            "Validated portable report. Source chain not checked."
+        )
+    );
     // A report is not a native log, and a native log is not a report.
     assert_refused(run_review(&["mcp", "audit-review", portable_arg]), &private);
     assert_refused(
@@ -569,6 +617,10 @@ async fn audit_review_counts_a_native_log_offline_and_round_trips_its_report() {
     std::fs::write(&audit, edited).unwrap();
     assert_refused(
         run_review(&["mcp", "audit-review", audit_arg, "--json"]),
+        &private,
+    );
+    assert_refused(
+        run_review(&["mcp", "audit-review", audit_arg, "--markdown"]),
         &private,
     );
     // The original verifier keeps its own behavior.
@@ -588,7 +640,14 @@ fn audit_review_refuses_missing_unreadable_and_malformed_files_without_echoing_t
     ];
 
     let missing = dir.join("sentinel-file-7c1e.jsonl");
-    let variants: [&[&str]; 4] = [&[], &["--json"], &["--report"], &["--report", "--json"]];
+    let variants: [&[&str]; 6] = [
+        &[],
+        &["--json"],
+        &["--markdown"],
+        &["--report"],
+        &["--report", "--json"],
+        &["--report", "--markdown"],
+    ];
     for extra in variants {
         let mut args = vec!["mcp", "audit-review", missing.to_str().unwrap()];
         args.extend_from_slice(extra);
@@ -634,6 +693,52 @@ fn audit_review_of_an_empty_log_reports_zero_records_and_no_success() {
     }
     let (ok, text, _) = run_review(&["mcp", "audit-review", empty.to_str().unwrap()]);
     assert!(ok && text.contains("Records: 0"), "{text}");
+    let (ok, document, err) =
+        run_review(&["mcp", "audit-review", empty.to_str().unwrap(), "--markdown"]);
+    assert!(ok, "{err}");
+    assert_eq!(
+        document,
+        markdown("browser", [0; 6], "Verified local audit chain.")
+    );
+    assert!(document.contains("does not establish workload success"));
+}
+
+#[test]
+fn audit_review_refuses_both_output_formats_before_reading_the_input() {
+    let dir = tempfile::tempdir().unwrap();
+    let empty = dir.path().join("empty.jsonl");
+    std::fs::write(&empty, b"").unwrap();
+    let path = empty.to_str().unwrap();
+    for order in [["--json", "--markdown"], ["--markdown", "--json"]] {
+        for report in [false, true] {
+            let mut args = vec!["mcp", "audit-review", path];
+            args.extend(order);
+            if report {
+                args.push("--report");
+            }
+            let (ok, out, err) = run_review(&args);
+            assert!(!ok, "{out}");
+            assert!(out.is_empty(), "no partial document: {out}");
+            assert!(
+                err.contains("--json")
+                    && err.contains("--markdown")
+                    && !err.contains("empty.jsonl"),
+                "{err}"
+            );
+        }
+    }
+    // A missing file fails the same way: the conflict is found before the file is opened.
+    let missing = dir.path().join("sentinel-file-7c1e.jsonl");
+    let (ok, out, err) = run_review(&[
+        "mcp",
+        "audit-review",
+        missing.to_str().unwrap(),
+        "--json",
+        "--markdown",
+    ]);
+    assert!(!ok && out.is_empty());
+    assert!(!err.starts_with("Error: audit review: "), "{err}");
+    assert!(!err.contains("sentinel-file-7c1e"), "{err}");
 }
 
 #[test]
@@ -661,6 +766,23 @@ fn audit_review_reads_a_portable_report_from_any_product_and_rejects_everything_
         assert!(
             text.contains(&format!("Product: {product}")) && text.contains("Records: 10"),
             "{text}"
+        );
+        std::fs::write(&path, &body).unwrap();
+        let (ok, document, err) = run_review(&[
+            "mcp",
+            "audit-review",
+            arg.as_str(),
+            "--report",
+            "--markdown",
+        ]);
+        assert!(ok, "{product}: {err}");
+        assert_eq!(
+            document,
+            markdown(
+                product,
+                [10, 4096, 6, 2, 1, 1],
+                "Validated portable report. Source chain not checked."
+            )
         );
     }
     // A trailing line ending is accepted; the report may be exactly 4096 bytes.
@@ -700,5 +822,53 @@ fn audit_review_reads_a_portable_report_from_any_product_and_rejects_everything_
     for body in &rejected {
         assert_refused(review(body, true), &private);
         assert_refused(review(body, false), &private);
+        std::fs::write(&path, body).unwrap();
+        assert_refused(
+            run_review(&[
+                "mcp",
+                "audit-review",
+                arg.as_str(),
+                "--report",
+                "--markdown",
+            ]),
+            &private,
+        );
     }
+    // Forged markup in the product label is refused, never rendered.
+    for product in ["# sentinel-body-7c1e", "<b>proxy</b>", "proxy\\n\\n# x"] {
+        std::fs::write(&path, report(product, 3, 90, 1, 1, 0)).unwrap();
+        assert_refused(
+            run_review(&[
+                "mcp",
+                "audit-review",
+                arg.as_str(),
+                "--report",
+                "--markdown",
+            ]),
+            &private,
+        );
+    }
+    // The size limit applies to Markdown exactly as to the other formats.
+    std::fs::write(&path, &padded).unwrap();
+    assert!(
+        run_review(&[
+            "mcp",
+            "audit-review",
+            arg.as_str(),
+            "--report",
+            "--markdown"
+        ])
+        .0
+    );
+    std::fs::write(&path, format!("{padded} ")).unwrap();
+    assert_refused(
+        run_review(&[
+            "mcp",
+            "audit-review",
+            arg.as_str(),
+            "--report",
+            "--markdown",
+        ]),
+        &private,
+    );
 }

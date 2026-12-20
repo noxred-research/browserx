@@ -580,6 +580,7 @@ browserx mcp audit-review mcp-audit.jsonl
 # ...
 browserx mcp audit-review mcp-audit.jsonl --json > review.json
 browserx mcp audit-review review.json --report
+browserx mcp audit-review review.json --report --markdown > review.md
 ```
 
 `audit-review` turns one local file into the same few aggregate numbers across compatible products, so a log can be compared or shared without sharing its content. It runs entirely offline: it reads no configuration file, key, environment setting, secret or service, never connects to the server or a sink, and takes no `--config`. It is not a viewer and starts no model.
@@ -599,6 +600,34 @@ The result is one flat object (`--json` prints it as one compact line; text prin
 | `other` | Every remaining record: `intent` records and results with another outcome (`invalid`, `rate_limited`, `approval_required` or unknown) |
 
 `ok`, `error`, `refused` and `other` always add up to `records`. Text output starts with `Product: browser` and `Records: N`.
+
+**Markdown.** `--markdown` prints the same numbers as one document for a ticket or a hand-off. It is mutually exclusive with `--json` (a usage error, with no output and no file opened) and works with and without `--report`. The layout is fixed, and the output ends with exactly one line ending:
+
+```markdown
+# Audit review
+
+Product: browser
+
+Input: Verified local audit chain.
+
+| Measure | Count |
+| --- | ---: |
+| Records | 142 |
+| Bytes | 58210 |
+| OK | 120 |
+| Error | 2 |
+| Refused | 5 |
+| Other | 15 |
+
+Other includes every record outside the three named outcomes. Records are not unique calls.
+
+Origin and completeness: unknown.
+```
+
+- `Input:` is `Verified local audit chain.` for a native log and `Validated portable report. Source chain not checked.` with `--report`. Neither claims who wrote the input or that it is complete.
+- An empty input replaces the middle note with `No records. This does not establish workload success.`
+- Only the product label (`browser`, `crawler` or `proxy`, checked against that list) and integers are printed, so no text from the input can become Markdown, a link or HTML. The counts equal the JSON fields of the same run. Text and JSON output are unchanged.
+- The command never writes a file and the Markdown is not an interchange format: pass `--json` output to other tools. Redirect to a new file with restricted permissions in a directory outside the source, for example `(umask 077; browserx mcp audit-review review.json --report --markdown > ~/reviews/review.md)`, and never redirect over the input, because the shell truncates the file before it is read. Counts can show how active a server was: keep a saved copy under the same retention and access rules as the log.
 
 The output holds numbers only: never a path, tool name, argument, caller, identifier, timestamp, hash or free text, and each run reads exactly one file and keeps nothing between runs. It exits non-zero with a fixed one-line message, no counts and the input untouched when the file is missing, unreadable, a symlink or otherwise not a regular file, over a limit, malformed or, in native mode, when the hash chain breaks. The message never repeats the path or any part of the file.
 
